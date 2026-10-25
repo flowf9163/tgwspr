@@ -52,6 +52,11 @@ class UpdateChecker(private val context: Context) {
         runCatching {
             val directory = File(context.cacheDir, "updates").apply { mkdirs() }
             val target = File(directory, "tgws-${info.version}-${info.artifact.abi}.apk")
+            // Keep only the APK this check needs; older downloads are dead
+            // weight and can be tens of megabytes each.
+            directory.listFiles()?.forEach { file ->
+                if (file.isFile && file.name != target.name) file.delete()
+            }
             if (isValidCached(target, info.artifact)) {
                 onProgress(100, target.length(), target.length())
                 return@runCatching target
@@ -63,7 +68,11 @@ class UpdateChecker(private val context: Context) {
             val connection = (url.openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15_000
                 readTimeout = 30_000
-                instanceFollowRedirects = true
+                // Redirects are refused rather than followed: the host check
+                // above only covers the URL from the manifest, and the default
+                // follower would happily leave it for another host or for
+                // plain HTTP.
+                instanceFollowRedirects = false
                 requestMethod = "GET"
                 setRequestProperty("Accept", "application/vnd.android.package-archive")
                 setRequestProperty("User-Agent", userAgent())
@@ -256,7 +265,7 @@ class UpdateChecker(private val context: Context) {
         val connection = (url.openConnection() as HttpURLConnection).apply {
             connectTimeout = 10_000
             readTimeout = 15_000
-            instanceFollowRedirects = true
+            instanceFollowRedirects = false
             requestMethod = "GET"
             setRequestProperty("Accept", "application/json")
             setRequestProperty("User-Agent", userAgent())
@@ -293,6 +302,9 @@ class UpdateChecker(private val context: Context) {
         }
         if (url.host != UPDATE_HOST) {
             throw IOException("Неожиданный адрес сервера обновлений")
+        }
+        if (url.port != -1 && url.port != 443) {
+            throw IOException("Неожиданный порт сервера обновлений")
         }
         return url
     }
