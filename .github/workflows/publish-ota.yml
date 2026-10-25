@@ -1,0 +1,97 @@
+name: Publish OTA
+
+permissions:
+  contents: read
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish (vX.Y.Z)
+        required: true
+        type: string
+
+concurrency:
+  group: publish-ota
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish APKs and manifest
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve the release tag
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${{ github.event.release.tag_name || inputs.tag }}"
+          if [[ ! "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+              echo "::error::publish-ota only handles stable tags, got '$tag'"
+              exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.release.outputs.tag }}
+
+      - name: Prepare release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          .github/scripts/prepare-release-notes.sh \
+              "${{ steps.release.outputs.tag }}" "$RUNNER_TEMP/notes.md"
+
+      - name: Download the release APKs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/assets"
+          gh release download "${{ steps.release.outputs.tag }}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --pattern '*android*.apk' \
+              --dir "$RUNNER_TEMP/assets"
+          ls -lh "$RUNNER_TEMP/assets"
+
+      - name: Build the OTA manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/build-ota-manifest.py \
+              --version "${{ steps.release.outputs.version }}" \
+              --assets-dir "$RUNNER_TEMP/assets" \
+              --notes-file "$RUNNER_TEMP/notes.md" \
+              --output "$RUNNER_TEMP/assets/release.json"
+
+      - name: Publish to the VPS
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$VPS_SSH_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+          tar -C "$RUNNER_TEMP/assets" -czf - . \
+            | ssh -i "$HOME/.ssh/id_ed25519" \
+                  -o IdentitiesOnly=yes \
+                  -o BatchMode=yes \
+                  -o StrictHostKeyChecking=yes \
+                  "$VPS_USER@$VPS_HOST" \
+                  "publish-release ${{ steps.release.outputs.version }}"
+
+      - name: Remove the deploy key
+        if: always()
+        shell: bash
+        run: rm -f "$HOME/.ssh/id_ed25519"

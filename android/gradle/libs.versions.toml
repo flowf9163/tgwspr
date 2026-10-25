@@ -12,9 +12,9 @@ coreKtx = "1.19.0"
 androidxTest = "1.7.0"
 androidxTestExtJunit = "1.3.0"
 junit = "4.13.2"
-# Only the instrumentation tests declare coroutines directly; keep this equal to
-# the version lifecycle-runtime-ktx already pulls in, so the test APK cannot end
-# up carrying a different coroutines runtime than the app it drives.
+# The updater and the instrumentation tests both talk to coroutines directly;
+# keep this equal to the version lifecycle-runtime-ktx pulls in so the app and
+# the test APK cannot end up with two different coroutines runtimes.
 coroutines = "1.9.0"
 
 [libraries]

@@ -16,9 +16,11 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.f1ndle.tgwsproxy.ui.ProxyScreen
 import com.f1ndle.tgwsproxy.ui.TgWsTheme
+import com.f1ndle.tgwsproxy.ui.UpdateDialogs
 
 class MainActivity : ComponentActivity() {
     private val viewModel: ProxyViewModel by viewModels()
+    private val updateViewModel: UpdateViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,7 +43,8 @@ class MainActivity : ComponentActivity() {
 
             val config by viewModel.config.collectAsStateWithLifecycle()
             TgWsTheme(themeMode = config.themeMode) {
-                ProxyScreen(viewModel)
+                ProxyScreen(viewModel, updateViewModel)
+                UpdateDialogs(updateViewModel)
             }
         }
     }
@@ -49,6 +52,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         ProxyBridge.syncFromNative()
+        updateViewModel.onResume()
     }
 }
 

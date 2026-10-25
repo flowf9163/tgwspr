@@ -40,6 +40,27 @@
     <string name="port_changed_restart_hint">Порт изменён. Перезапустите прокси для применения</string>
 
     <string name="section_community">СООБЩЕСТВО</string>
+    <string name="setting_updates_title">Обновления</string>
+    <string name="setting_updates_desc">Версия %1$s · Проверить</string>
+    <string name="update_checking">Проверка обновлений…</string>
+    <string name="update_available_short">Доступна версия %1$s</string>
+    <string name="update_downloading_short">Скачивание… %1$d%%</string>
+    <string name="update_available_title">Доступно обновление %1$s</string>
+    <string name="update_now">Обновить</string>
+    <string name="update_later">Позже</string>
+    <string name="update_downloading_title">Скачивание обновления</string>
+    <string name="update_ready_title">Обновление загружено</string>
+    <string name="update_ready_text">Версия %1$s загружена (%2$s). Установить сейчас?</string>
+    <string name="update_install">Установить</string>
+    <string name="update_up_to_date_title">Обновлений нет</string>
+    <string name="update_up_to_date_text">У вас установлена последняя версия TG WS Proxy.</string>
+    <string name="update_error_title">Ошибка обновления</string>
+    <string name="update_permission_title">Нужно разрешение</string>
+    <string name="update_permission_text">Разрешите установку приложений из этого источника, чтобы обновить TG WS Proxy.</string>
+    <string name="update_open_settings">Открыть настройки</string>
+    <string name="update_cancel">Отмена</string>
+    <string name="update_ok">ОК</string>
+    <string name="update_size">Размер: %1$s</string>
     <string name="setting_telegram_channel">Telegram-канал</string>
     <string name="setting_telegram_channel_desc">@F1NDLE_cn — новости и обновления</string>
 

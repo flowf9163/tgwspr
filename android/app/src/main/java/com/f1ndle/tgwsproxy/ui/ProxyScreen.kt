@@ -74,6 +74,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.f1ndle.tgwsproxy.ProxyViewModel
 import com.f1ndle.tgwsproxy.R
+import com.f1ndle.tgwsproxy.UpdateUiState
+import com.f1ndle.tgwsproxy.UpdateViewModel
 
 data class AppColors(
     val background: Color,
@@ -183,7 +185,7 @@ fun TgWsTheme(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ProxyScreen(viewModel: ProxyViewModel) {
+fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
     val colors = LocalAppColors.current
 
     val config by viewModel.config.collectAsStateWithLifecycle()
@@ -193,6 +195,7 @@ fun ProxyScreen(viewModel: ProxyViewModel) {
     val showDomainDialog by viewModel.showDomainDialog.collectAsStateWithLifecycle()
     val showThemeDialog by viewModel.showThemeDialog.collectAsStateWithLifecycle()
     val showPortDialog by viewModel.showPortDialog.collectAsStateWithLifecycle()
+    val updateState by updateViewModel.state.collectAsStateWithLifecycle()
 
     val scrollState = rememberScrollState()
 
@@ -537,6 +540,38 @@ fun ProxyScreen(viewModel: ProxyViewModel) {
                             .fillMaxWidth()
                             .padding(vertical = 6.dp),
                     ) {
+                        val updateSubtitle = when (val current = updateState) {
+                            is UpdateUiState.Checking -> {
+                                stringResource(R.string.update_checking)
+                            }
+
+                            is UpdateUiState.Available -> {
+                                stringResource(
+                                    R.string.update_available_short,
+                                    current.info.version,
+                                )
+                            }
+
+                            is UpdateUiState.Downloading -> {
+                                stringResource(
+                                    R.string.update_downloading_short,
+                                    current.percent,
+                                )
+                            }
+
+                            else -> {
+                                stringResource(
+                                    R.string.setting_updates_desc,
+                                    updateViewModel.currentVersionName,
+                                )
+                            }
+                        }
+                        SettingClickableItem(
+                            title = stringResource(R.string.setting_updates_title),
+                            subtitle = updateSubtitle,
+                            onClick = { updateViewModel.check(manual = true) },
+                        )
+
                         // Telegram Channel Row
                         SettingClickableItem(
                             title = stringResource(R.string.setting_telegram_channel),
