@@ -595,3 +595,29 @@ jobs:
                   set -euxo pipefail
                   gh release edit "${GITHUB_REF_NAME}" \
                       --repo "${GITHUB_REPOSITORY}" --draft=false
+
+    # Publishing the release with GITHUB_TOKEN does not fire the `release`
+    # event (GitHub suppresses runs caused by the token itself), so the OTA
+    # workflow has to be dispatched explicitly. `workflow_dispatch` is the one
+    # exception to that rule.
+    dispatch-ota:
+        needs: publish-release
+        runs-on: ubuntu-latest
+        permissions:
+            actions: write
+            contents: read
+        steps:
+            - name: Dispatch OTA publishing for stable tags
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  if [[ ! "${GITHUB_REF_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                      echo "::notice::${GITHUB_REF_NAME} is not a stable tag, skipping OTA"
+                      exit 0
+                  fi
+                  gh workflow run publish-ota.yml \
+                      --repo "${GITHUB_REPOSITORY}" \
+                      --ref main \
+                      -f tag="${GITHUB_REF_NAME}"
