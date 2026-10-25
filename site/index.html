@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TG WS Proxy — Telegram без DPI-блокировок</title>
+  <meta name="description" content="TG WS Proxy — лёгкий локальный MTProto-прокси для Telegram на Rust. Трафик уходит через WebSocket и Cloudflare, без root и тяжёлого VPN.">
+  <meta name="theme-color" content="#0a0e14">
+  <meta property="og:title" content="TG WS Proxy — Telegram без DPI-блокировок">
+  <meta property="og:description" content="Локальный MTProto-прокси на Rust. Без root, без VPN, с автоматической настройкой Telegram.">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="assets/icon.png" type="image/png">
+  <link rel="preload" href="assets/fonts/inter-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/jetbrains-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">К содержимому</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="TG WS Proxy — на главную">
+        <img src="assets/icon.png" alt="" width="38" height="38">
+        <span class="brand-name">TG WS <span>Proxy</span></span>
+      </a>
+      <nav class="nav" aria-label="Основная навигация">
+        <a href="#features">Возможности</a>
+        <a href="#how">Как работает</a>
+        <a href="#download">Скачать</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+      <a class="nav-cta" href="#download">Скачать APK</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <span class="kicker">MTProto · WebSocket · Cloudflare</span>
+          <h1>Telegram<br><span class="gradient-text">без DPI-блокировок</span></h1>
+          <p class="lead">
+            Локальный прокси на Rust, который упаковывает трафик Telegram
+            в WebSocket через Cloudflare. Для провайдера это выглядит как
+            обычный HTTPS — без тяжёлого VPN и просадок скорости.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" id="hero-download" href="https://ota.f1ndle.biz/latest/arm64-v8a.apk">
+              Скачать APK <span class="btn-size" data-hero-size></span>
+            </a>
+            <a class="btn btn-ghost" href="#how">Как это работает</a>
+          </div>
+          <div class="hero-meta">
+            <span class="pill" data-version>v3.6.0</span>
+            <span>Android 8.0+</span>
+            <span>Без root</span>
+            <span>Rust-ядро</span>
+          </div>
+        </div>
+
+        <div class="hero-visual" aria-hidden="true">
+          <div class="glow glow-a"></div>
+          <div class="glow glow-b"></div>
+          <div class="phone">
+            <div class="phone-shell">
+              <div class="phone-notch"></div>
+              <div class="app">
+                <div class="app-head">
+                  <img src="assets/icon.png" alt="" width="34" height="34">
+                  <div>
+                    <strong>TG WS Proxy</strong>
+                    <span>Telegram через WebSocket</span>
+                  </div>
+                </div>
+                <div class="app-status">
+                  <span class="status-dot"></span>
+                  <div>
+                    <strong>Прокси работает</strong>
+                    <span>127.0.0.1:1443</span>
+                  </div>
+                </div>
+                <div class="app-rows">
+                  <div class="app-row"><span>MTProto</span><code>127.0.0.1:1443</code></div>
+                  <div class="app-row"><span>Cloudflare</span><code>f1ndle.biz</code></div>
+                  <div class="app-row"><span>Обновления</span><code data-version>v3.6.0</code></div>
+                </div>
+                <div class="app-power">Остановить</div>
+                <div class="app-link">Применить в Telegram</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="container hero-stats">
+        <div><strong>0</strong><span>потерь скорости</span></div>
+        <div><strong>1</strong><span>локальный порт</span></div>
+        <div><strong>3</strong><span>архитектуры</span></div>
+        <div><strong>WSS</strong><span>маскировка под HTTPS</span></div>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="container">
+        <p class="section-kicker">Возможности</p>
+        <h2 class="section-title">Всё, что нужно для стабильного Telegram</h2>
+        <div class="feature-grid">
+          <article class="feature">
+            <span class="feature-icon">01</span>
+            <h3>Без root</h3>
+            <p>Обычный APK. Не нужны Magisk, KernelSU или системные модули — установка как у любого приложения.</p>
+          </article>
+          <article class="feature">
+            <span class="feature-icon">02</span>
+            <h3>Rust-ядро</h3>
+            <p>Нативный бинарник вместо Python-среды: низкое потребление RAM, мгновенный старт и никаких зависимостей.</p>
+          </article>
+          <article class="feature">
+            <span class="feature-icon">03</span>
+            <h3>Маскировка под HTTPS</h3>
+            <p>MTProto упаковывается в WebSocket (WSS) через Cloudflare. DPI видит обычное зашифрованное соединение.</p>
+          </article>
+          <article class="feature">
+            <span class="feature-icon">04</span>
+            <h3>Автонастройка</h3>
+            <p>Приложение само генерирует секрет и одной кнопкой прописывает прокси в официальном клиенте Telegram.</p>
+          </article>
+          <article class="feature">
+            <span class="feature-icon">05</span>
+            <h3>Работа в фоне</h3>
+            <p>Foreground-сервис, автозапуск после перезагрузки и плитка в шторке быстрых настроек.</p>
+          </article>
+          <article class="feature">
+            <span class="feature-icon">06</span>
+            <h3>OTA-обновления</h3>
+            <p>Встроенная проверка версий: приложение само сообщит о новой сборке и установит её поверх старой.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="how">
+      <div class="container">
+        <p class="section-kicker">Как это работает</p>
+        <h2 class="section-title">Один локальный мост вместо VPN</h2>
+        <p class="section-lead">
+          Приложение поднимает MTProto-прокси на <code>127.0.0.1</code>.
+          Официальный клиент Telegram подключается к нему, а прокси
+          переупаковывает трафик в WebSocket и отправляет через Cloudflare
+          к серверам Telegram. Всё остальное на телефоне идёт напрямую.
+        </p>
+
+        <div class="flow" role="img" aria-label="Схема: Telegram → локальный прокси → WSS/Cloudflare → Telegram DC">
+          <div class="flow-node">
+            <span class="flow-label">Клиент</span>
+            <strong>Telegram</strong>
+            <small>официальный APK</small>
+          </div>
+          <span class="flow-arrow">→</span>
+          <div class="flow-node flow-node-accent">
+            <span class="flow-label">Устройство</span>
+            <strong>127.0.0.1:1443</strong>
+            <small>MTProto-прокси</small>
+          </div>
+          <span class="flow-arrow">→</span>
+          <div class="flow-node">
+            <span class="flow-label">Туннель</span>
+            <strong>WSS / Cloudflare</strong>
+            <small>маскировка под HTTPS</small>
+          </div>
+          <span class="flow-arrow">→</span>
+          <div class="flow-node">
+            <span class="flow-label">Назначение</span>
+            <strong>Telegram DC</strong>
+            <small>серверы Telegram</small>
+          </div>
+        </div>
+
+        <div class="how-grid">
+          <div class="how-item">
+            <h3>Только нужный трафик</h3>
+            <p>Прокси обрабатывает подключения Telegram, а не весь интернет. Браузер, игры и стриминг идут напрямую.</p>
+          </div>
+          <div class="how-item">
+            <h3>Без отдельного сервера</h3>
+            <p>Мост работает на самом телефоне. Не нужно арендовать VPS, настраивать панели и следить за подписками.</p>
+          </div>
+          <div class="how-item">
+            <h3>Fallback-маршруты</h3>
+            <p>Если один путь недоступен, ядро пробует Cloudflare-прокси, Worker, upstream MTProto и прямое TCP-соединение.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="download">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <p class="section-kicker">Загрузка</p>
+            <h2 class="section-title">Выберите сборку</h2>
+          </div>
+          <span class="version-badge"><span data-version>v3.6.0</span> · актуальная</span>
+        </div>
+
+        <div class="download-grid">
+          <article class="download-card featured" data-abi="arm64-v8a">
+            <div class="download-top">
+              <h3>arm64-v8a</h3>
+              <span class="badge">Рекомендуется</span>
+            </div>
+            <p>Современные телефоны и планшеты на ARM64. Самая компактная сборка.</p>
+            <a class="btn btn-primary download-link" href="https://ota.f1ndle.biz/latest/arm64-v8a.apk">
+              Скачать <span data-size>APK</span>
+            </a>
+            <details class="checksum">
+              <summary>SHA-256</summary>
+              <code data-sha>загружается…</code>
+              <button type="button" class="copy" data-copy>Копировать</button>
+            </details>
+          </article>
+
+          <article class="download-card" data-abi="armeabi-v7a">
+            <div class="download-top">
+              <h3>armeabi-v7a</h3>
+              <span class="badge badge-muted">32-бит</span>
+            </div>
+            <p>Для старых устройств с 32-битным ARM-процессором.</p>
+            <a class="btn btn-ghost download-link" href="https://ota.f1ndle.biz/latest/armeabi-v7a.apk">
+              Скачать <span data-size>APK</span>
+            </a>
+            <details class="checksum">
+              <summary>SHA-256</summary>
+              <code data-sha>загружается…</code>
+              <button type="button" class="copy" data-copy>Копировать</button>
+            </details>
+          </article>
+
+          <article class="download-card" data-abi="x86_64">
+            <div class="download-top">
+              <h3>x86_64</h3>
+              <span class="badge badge-muted">Эмулятор</span>
+            </div>
+            <p>Для эмуляторов Android и редких x86-устройств.</p>
+            <a class="btn btn-ghost download-link" href="https://ota.f1ndle.biz/latest/x86_64.apk">
+              Скачать <span data-size>APK</span>
+            </a>
+            <details class="checksum">
+              <summary>SHA-256</summary>
+              <code data-sha>загружается…</code>
+              <button type="button" class="copy" data-copy>Копировать</button>
+            </details>
+          </article>
+
+          <article class="download-card" data-abi="universal">
+            <div class="download-top">
+              <h3>Universal</h3>
+              <span class="badge badge-muted">Все ABI</span>
+            </div>
+            <p>Один файл для любой архитектуры. Больше по размеру, но точно подойдёт.</p>
+            <a class="btn btn-ghost download-link" href="https://ota.f1ndle.biz/latest/universal.apk">
+              Скачать <span data-size>APK</span>
+            </a>
+            <details class="checksum">
+              <summary>SHA-256</summary>
+              <code data-sha>загружается…</code>
+              <button type="button" class="copy" data-copy>Копировать</button>
+            </details>
+          </article>
+        </div>
+
+        <p class="download-note">
+          Не знаете архитектуру? Скачайте <strong>Universal</strong> — он подходит всем.
+          После установки обновления приходят автоматически.
+        </p>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="install">
+      <div class="container">
+        <p class="section-kicker">Установка</p>
+        <h2 class="section-title">Три шага до подключения</h2>
+        <div class="steps">
+          <article class="step">
+            <span class="step-num">01</span>
+            <h3>Скачайте APK</h3>
+            <p>Выберите сборку под процессор телефона. Если сомневаетесь — Universal.</p>
+          </article>
+          <article class="step">
+            <span class="step-num">02</span>
+            <h3>Разрешите установку</h3>
+            <p>Android спросит разрешение на установку из неизвестного источника. Это нормально для APK вне Play Store.</p>
+          </article>
+          <article class="step">
+            <span class="step-num">03</span>
+            <h3>Нажмите «Применить в Telegram»</h3>
+            <p>Приложение запустит прокси и откроет ссылку <code>tg://proxy</code>. Подтвердите подключение в Telegram.</p>
+          </article>
+        </div>
+        <div class="callout">
+          <strong>Требования:</strong> Android 8.0 (API 26) или новее, свободное место ~30 МБ.
+          Root не нужен. Для работы прокси приложение должно оставаться в фоне.
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="changelog">
+      <div class="container">
+        <p class="section-kicker">Обновления</p>
+        <h2 class="section-title">Что нового</h2>
+        <div class="releases" id="releases">
+          <div class="release skeleton">
+            <p>Загружаем список версий…</p>
+          </div>
+        </div>
+        <p class="changelog-note">
+          Полная история — в <a href="https://ota.f1ndle.biz/api/history.json">манифесте обновлений</a>.
+          Приложение проверяет новые версии автоматически раз в сутки.
+        </p>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="faq">
+      <div class="container">
+        <p class="section-kicker">FAQ</p>
+        <h2 class="section-title">Частые вопросы</h2>
+        <div class="faq-list">
+          <details>
+            <summary>Это VPN?</summary>
+            <p>Нет. Это локальный MTProto-прокси только для Telegram. Он не перенаправляет весь трафик телефона и не требует отдельного сервера.</p>
+          </details>
+          <details>
+            <summary>Нужен ли root?</summary>
+            <p>Нет. Приложение ставится как обычный APK и работает без Magisk, KernelSU или APatch.</p>
+          </details>
+          <details>
+            <summary>Почему Play Protect предупреждает?</summary>
+            <p>APK распространяется напрямую, а не через Play Store, поэтому Android может показать стандартное предупреждение. Скачивайте файл только с этого сайта и сверяйте SHA-256.</p>
+          </details>
+          <details>
+            <summary>Куда уходит трафик?</summary>
+            <p>С телефона — на локальный порт <code>127.0.0.1</code>, затем через WebSocket к Cloudflare и серверам Telegram. Приложение не отправляет трафик на сторонние серверы.</p>
+          </details>
+          <details>
+            <summary>Как обновляться?</summary>
+            <p>Начиная с версии 3.6.0 приложение само проверяет обновления на <code>ota.f1ndle.biz</code> и предлагает установить новую версию. Первую OTA-сборку нужно поставить вручную.</p>
+          </details>
+          <details>
+            <summary>Почему нет в Google Play?</summary>
+            <p>Приложение работает с сетевыми настройками Telegram и не проходит правила магазина. Поэтому распространяется напрямую.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <a class="brand" href="#top">
+          <img src="assets/icon.png" alt="" width="30" height="30">
+          <span class="brand-name">TG WS <span>Proxy</span></span>
+        </a>
+        <p>Локальный MTProto-прокси для Telegram. Сделано F1NDLE.</p>
+      </div>
+      <div class="footer-links">
+        <a href="https://t.me/F1NDLE_cn" target="_blank" rel="noopener">Telegram-канал</a>
+        <a href="https://ota.f1ndle.biz/api/app.json">Манифест OTA</a>
+        <a href="#top">Наверх</a>
+      </div>
+    </div>
+    <div class="container footer-bottom">
+      <span>© <span id="year">2026</span> F1NDLE. Не связано с Telegram.</span>
+      <span>Используйте на свой риск.</span>
+    </div>
+  </footer>
+
+  <script src="script.js"></script>
+</body>
+</html>

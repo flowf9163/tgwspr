@@ -3,6 +3,8 @@ package com.f1ndle.tgwsproxy.update
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -177,7 +179,11 @@ class UpdateChecker(private val context: Context) {
             sha256 = artifactJson.getString("sha256"),
             size = artifactJson.getLong("size"),
         )
-        if (artifact.versionCode <= installedVersionCode) return null
+        // versionCode carries an ABI offset (0-3), so a universal build and an
+        // arm64 build of the same release differ by 2. Compare the base code:
+        // switching ABIs is not an update, and the store only ever moves the
+        // base by 10 per patch.
+        if (artifact.versionCode / 10 <= installedVersionCode / 10) return null
         if (artifact.sha256.length != 64) {
             throw IOException("Некорректная контрольная сумма обновления")
         }
@@ -199,7 +205,13 @@ class UpdateChecker(private val context: Context) {
     }
 
     private fun validateArchive(apk: File, expectedVersionCode: Long) {
-        val archive = context.packageManager.getPackageArchiveInfo(apk.absolutePath, 0)
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            @Suppress("DEPRECATION")
+            PackageManager.GET_SIGNATURES
+        }
+        val archive = context.packageManager.getPackageArchiveInfo(apk.absolutePath, flags)
             ?: throw IOException("Скачанный файл не является APK")
         if (archive.packageName != context.packageName) {
             throw IOException("APK принадлежит другому приложению")
@@ -213,6 +225,25 @@ class UpdateChecker(private val context: Context) {
         if (archiveCode != expectedVersionCode) {
             throw IOException("Версия скачанного APK не совпадает")
         }
+        val installed = context.packageManager.getPackageInfo(context.packageName, flags)
+        val expectedSigners = signingDigests(installed)
+        val actualSigners = signingDigests(archive)
+        if (expectedSigners.isEmpty() || actualSigners.isEmpty()) {
+            throw IOException("Не удалось проверить подпись APK")
+        }
+        if (expectedSigners != actualSigners) {
+            throw IOException("Подпись скачанного APK не совпадает с установленной")
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun signingDigests(info: PackageInfo): Set<String> {
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.signingInfo?.apkContentsSigners
+        } else {
+            info.signatures
+        } ?: return emptySet()
+        return signatures.mapTo(mutableSetOf()) { signature -> sha256(signature.toByteArray()) }
     }
 
     private fun isValidCached(file: File, artifact: UpdateArtifact): Boolean =
@@ -290,6 +321,9 @@ class UpdateChecker(private val context: Context) {
         }
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
+
+    private fun sha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     companion object {
         private const val UPDATE_HOST = "ota.f1ndle.biz"

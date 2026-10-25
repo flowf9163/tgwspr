@@ -1,6 +1,7 @@
 package com.f1ndle.tgwsproxy
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.f1ndle.tgwsproxy.update.UpdateChecker
@@ -31,7 +32,7 @@ sealed interface UpdateUiState {
 class UpdateViewModel(application: Application) : AndroidViewModel(application) {
     private val checker = UpdateChecker(application)
     private val preferences =
-        application.getSharedPreferences("update_check", Application.MODE_PRIVATE)
+        application.getSharedPreferences("update_check", Context.MODE_PRIVATE)
     private val installedCode = installedVersionCode(application)
 
     private val _state = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
