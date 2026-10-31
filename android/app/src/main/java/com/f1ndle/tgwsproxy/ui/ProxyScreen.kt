@@ -198,7 +198,15 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
     val showKeepAliveDialog by viewModel.showKeepAliveDialog.collectAsStateWithLifecycle()
     val keepAliveStatus by viewModel.keepAliveStatus.collectAsStateWithLifecycle()
     val isApplyingKeepAlive by viewModel.isApplyingKeepAlive.collectAsStateWithLifecycle()
+    val floatingQuote by viewModel.floatingQuote.collectAsStateWithLifecycle()
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
+
+    LaunchedEffect(floatingQuote) {
+        if (floatingQuote != null) {
+            kotlinx.coroutines.delay(4500)
+            viewModel.dismissFloatingQuote()
+        }
+    }
 
     val scrollState = rememberScrollState()
 
@@ -222,14 +230,18 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
             )
         },
     ) { padding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 20.dp)
-                .verticalScroll(scrollState),
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .padding(padding),
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp)
+                    .verticalScroll(scrollState),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
             // Header
             Column(
                 modifier = Modifier
@@ -634,6 +646,44 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
             }
 
             Spacer(Modifier.height(40.dp))
+            }
+
+            // Floating Easter Egg Quote Banner
+            androidx.compose.animation.AnimatedVisibility(
+                visible = floatingQuote != null,
+                enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.slideInVertically { it },
+                exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.slideOutVertically { it },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp, vertical = 20.dp),
+            ) {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = colors.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { viewModel.dismissFloatingQuote() },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(text = "🎵", fontSize = 20.sp)
+                        Text(
+                            text = floatingQuote ?: "",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
         }
     }
 

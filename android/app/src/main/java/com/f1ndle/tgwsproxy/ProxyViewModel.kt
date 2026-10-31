@@ -47,8 +47,16 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
     private val _isApplyingKeepAlive = MutableStateFlow(false)
     val isApplyingKeepAlive: StateFlow<Boolean> = _isApplyingKeepAlive.asStateFlow()
 
+    private val quotesManager = com.f1ndle.tgwsproxy.quotes.QuotesManager(application)
+
+    private val _floatingQuote = MutableStateFlow<String?>(null)
+    val floatingQuote: StateFlow<String?> = _floatingQuote.asStateFlow()
+
     init {
         ProxyBridge.syncFromNative()
+        viewModelScope.launch {
+            quotesManager.syncQuotes()
+        }
         viewModelScope.launch {
             ProxyBridge.logs.collect { line ->
                 _logs.add(LogLine(nextLogId++, line))
@@ -68,11 +76,23 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleRunning() {
+        onUserAction()
         if (running.value) {
             stop()
         } else {
             start()
         }
+    }
+
+    fun onUserAction() {
+        val quote = quotesManager.tryTriggerQuote()
+        if (quote != null) {
+            _floatingQuote.value = quote
+        }
+    }
+
+    fun dismissFloatingQuote() {
+        _floatingQuote.value = null
     }
 
     fun start() {
@@ -87,6 +107,7 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openLink() {
+        onUserAction()
         val link = tgLink.value ?: config.value.expectedTgLink
         val intent = Intent(Intent.ACTION_VIEW, link.toUri()).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
