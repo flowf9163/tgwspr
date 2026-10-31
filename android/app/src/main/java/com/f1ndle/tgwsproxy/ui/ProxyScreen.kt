@@ -2,6 +2,7 @@ package com.f1ndle.tgwsproxy.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -76,6 +77,7 @@ import com.f1ndle.tgwsproxy.ProxyViewModel
 import com.f1ndle.tgwsproxy.R
 import com.f1ndle.tgwsproxy.UpdateUiState
 import com.f1ndle.tgwsproxy.UpdateViewModel
+import com.f1ndle.tgwsproxy.news.NewsPost
 
 data class AppColors(
     val background: Color,
@@ -199,6 +201,10 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
     val keepAliveStatus by viewModel.keepAliveStatus.collectAsStateWithLifecycle()
     val isApplyingKeepAlive by viewModel.isApplyingKeepAlive.collectAsStateWithLifecycle()
     val floatingQuote by viewModel.floatingQuote.collectAsStateWithLifecycle()
+    val showWelcomeBanner by viewModel.showWelcomeBanner.collectAsStateWithLifecycle()
+    val newsPosts by viewModel.newsPosts.collectAsStateWithLifecycle()
+    val latestNewsPost by viewModel.latestNewsPost.collectAsStateWithLifecycle()
+    val showAllNewsDialog by viewModel.showAllNewsDialog.collectAsStateWithLifecycle()
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
 
     LaunchedEffect(floatingQuote) {
@@ -266,7 +272,16 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                 )
             }
 
-            // Status Card
+            // 1. Welcome Banner (Shown only for fresh downloads, never on updates)
+            if (showWelcomeBanner) {
+                WelcomeBanner(
+                    onJoinClick = viewModel::joinChannelFromBanner,
+                    onDismissClick = viewModel::dismissWelcomeBanner,
+                )
+                Spacer(Modifier.height(16.dp))
+            }
+
+            // 2. Proxy Tile (Dedicated Section & Card for Proxy On/Off and Control)
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
@@ -276,157 +291,223 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    // Status Row with Dot
+                    // Top Status Row
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(12.dp)
+                                    .clip(CircleShape)
+                                    .background(if (running) colors.statusGreen else colors.statusRed),
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = stringResource(if (running) R.string.status_running else R.string.status_stopped),
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.textPrimary,
+                                    fontSize = 20.sp,
+                                ),
+                            )
+                        }
+
+                        Text(
+                            text = ":${config.port}",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                color = colors.textSecondary,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                        )
+                    }
+
+                    Spacer(Modifier.height(24.dp))
+
+                    // Big Central Power Button
+                    val animatedColor by animateColorAsState(
+                        targetValue = if (running) colors.powerButtonActive else colors.powerButtonInactive,
+                        label = "powerColor",
+                    )
+                    val buttonScale by animateFloatAsState(
+                        targetValue = if (running) 1.05f else 1.0f,
+                        label = "buttonScale",
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .size(108.dp)
+                            .scale(buttonScale)
+                            .clip(CircleShape)
+                            .background(animatedColor)
+                            .clickable { viewModel.toggleRunning() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_power),
+                            contentDescription = stringResource(if (running) R.string.stop else R.string.start),
+                            tint = if (running) colors.powerIconActive else colors.powerIconInactive,
+                            modifier = Modifier.size(52.dp),
+                        )
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+
+                    Text(
+                        text = stringResource(if (running) R.string.press_to_stop else R.string.press_to_start),
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            color = colors.textSecondary,
+                            fontSize = 14.sp,
+                        ),
+                    )
+
+                    Spacer(Modifier.height(20.dp))
+
+                    // Connection parameters info row
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colors.background)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(12.dp)
-                                .clip(CircleShape)
-                                .background(if (running) colors.statusGreen else colors.statusRed),
-                        )
-                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "MTProto",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = colors.textMuted,
+                                    fontSize = 11.sp,
+                                ),
+                            )
+                            Text(
+                                text = "127.0.0.1:${config.port}",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = colors.textPrimary,
+                                    fontFamily = FontFamily.Monospace,
+                                ),
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = "Cloudflare",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = colors.textMuted,
+                                    fontSize = 11.sp,
+                                ),
+                            )
+                            val cfDisplay = if (config.customDomain.isNotBlank()) {
+                                config.customDomain
+                            } else {
+                                "f1ndle.biz"
+                            }
+                            Text(
+                                text = cfDisplay,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = colors.textPrimary,
+                                ),
+                            )
+                        }
+                    }
+
+                    if (error != null) {
+                        Spacer(Modifier.height(12.dp))
                         Text(
-                            text = stringResource(if (running) R.string.status_running else R.string.status_stopped),
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.textPrimary,
-                                fontSize = 21.sp,
-                            ),
+                            text = error.orEmpty(),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
 
                     Spacer(Modifier.height(16.dp))
 
-                    // MTProto row
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
+                    // Apply in Telegram Button
+                    Button(
+                        onClick = viewModel::openLink,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.buttonBackground,
+                            contentColor = colors.textPrimary,
+                        ),
                     ) {
-                        Text(
-                            text = "MTProto",
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                color = colors.textMuted,
-                                fontSize = 14.sp,
-                            ),
-                            modifier = Modifier.width(90.dp),
+                        Icon(
+                            painter = painterResource(R.drawable.ic_telegram),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = colors.accent,
                         )
+                        Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "127.0.0.1:${config.port}",
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                color = colors.textPrimary,
-                                fontSize = 14.sp,
-                                fontFamily = FontFamily.Monospace,
-                            ),
-                        )
-                    }
-
-                    Spacer(Modifier.height(8.dp))
-
-                    // Cloudflare row
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "Cloudflare",
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                color = colors.textMuted,
-                                fontSize = 14.sp,
-                            ),
-                            modifier = Modifier.width(90.dp),
-                        )
-                        val cfDisplay = if (config.customDomain.isNotBlank()) {
-                            config.customDomain
-                        } else {
-                            "f1ndle.biz"
-                        }
-                        Text(
-                            text = cfDisplay,
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                color = colors.textPrimary,
-                                fontSize = 14.sp,
+                            text = stringResource(R.string.apply_in_telegram),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 15.sp,
                             ),
                         )
                     }
                 }
             }
 
-            if (error != null) {
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = error.orEmpty(),
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.fillMaxWidth(),
+            Spacer(Modifier.height(24.dp))
+
+            // 3. News & Notes Section (Author Feed)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp, start = 4.dp, end = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.section_news),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = colors.accent,
+                            letterSpacing = 1.sp,
+                            fontSize = 12.sp,
+                        ),
+                    )
+
+                    if (newsPosts.size > 1) {
+                        Text(
+                            text = stringResource(R.string.news_view_all, newsPosts.size),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = colors.accent,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 12.sp,
+                            ),
+                            modifier = Modifier.clickable { viewModel.setShowAllNewsDialog(true) },
+                        )
+                    }
+                }
+
+                NewsCard(
+                    post = latestNewsPost,
+                    onOpenLink = { url ->
+                        if (!url.isNullOrBlank()) {
+                            viewModel.openLinkUrl(url)
+                        } else {
+                            viewModel.openTelegramChannel()
+                        }
+                    },
+                    onRefresh = viewModel::refreshNews,
+                    hasMorePosts = newsPosts.size > 1,
+                    onViewAllClick = { viewModel.setShowAllNewsDialog(true) },
                 )
             }
 
-            Spacer(Modifier.height(36.dp))
-
-            // Big Central Power Button
-            val animatedColor by animateColorAsState(
-                targetValue = if (running) colors.powerButtonActive else colors.powerButtonInactive,
-                label = "powerColor",
-            )
-            val buttonScale by animateFloatAsState(
-                targetValue = if (running) 1.05f else 1.0f,
-                label = "buttonScale",
-            )
-
-            Box(
-                modifier = Modifier
-                    .size(108.dp)
-                    .scale(buttonScale)
-                    .clip(CircleShape)
-                    .background(animatedColor)
-                    .clickable { viewModel.toggleRunning() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_power),
-                    contentDescription = stringResource(if (running) R.string.stop else R.string.start),
-                    tint = if (running) colors.powerIconActive else colors.powerIconInactive,
-                    modifier = Modifier.size(52.dp),
-                )
-            }
-
-            Spacer(Modifier.height(14.dp))
-
-            Text(
-                text = stringResource(if (running) R.string.press_to_stop else R.string.press_to_start),
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    color = colors.textSecondary,
-                    fontSize = 14.sp,
-                ),
-            )
-
-            Spacer(Modifier.height(28.dp))
-
-            // Apply in Telegram Button
-            Button(
-                onClick = viewModel::openLink,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp),
-                shape = RoundedCornerShape(20.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.buttonBackground,
-                    contentColor = colors.textPrimary,
-                ),
-            ) {
-                Text(
-                    text = stringResource(R.string.apply_in_telegram),
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 16.sp,
-                    ),
-                )
-            }
-
-            Spacer(Modifier.height(32.dp))
+            Spacer(Modifier.height(24.dp))
 
             // Settings Section
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -685,6 +766,21 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                 }
             }
         }
+    }
+
+    // All News Dialog
+    if (showAllNewsDialog) {
+        AllNewsDialog(
+            posts = newsPosts,
+            onDismiss = { viewModel.setShowAllNewsDialog(false) },
+            onOpenLink = { url ->
+                if (!url.isNullOrBlank()) {
+                    viewModel.openLinkUrl(url)
+                } else {
+                    viewModel.openTelegramChannel()
+                }
+            },
+        )
     }
 
     // Custom Domain Dialog
@@ -1301,4 +1397,377 @@ private fun SettingClickableItem(
             )
         }
     }
+}
+
+@Composable
+private fun WelcomeBanner(
+    onJoinClick: () -> Unit,
+    onDismissClick: () -> Unit,
+) {
+    val colors = LocalAppColors.current
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
+        border = BorderStroke(1.5.dp, colors.accent.copy(alpha = 0.5f)),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(text = "👋", fontSize = 20.sp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.welcome_banner_title),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = colors.textPrimary,
+                            fontSize = 16.sp,
+                        ),
+                    )
+                }
+                IconButton(
+                    onClick = onDismissClick,
+                    modifier = Modifier.size(28.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_close),
+                        contentDescription = stringResource(R.string.welcome_banner_dismiss),
+                        tint = colors.textMuted,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Text(
+                text = stringResource(R.string.welcome_banner_text),
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    color = colors.textSecondary,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                ),
+            )
+
+            Spacer(Modifier.height(16.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Button(
+                    onClick = onJoinClick,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.accent,
+                        contentColor = Color.White,
+                    ),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_telegram),
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = Color.White,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.welcome_banner_action),
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                        ),
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onDismissClick,
+                    modifier = Modifier.height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.welcome_banner_dismiss),
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            color = colors.textSecondary,
+                            fontSize = 13.sp,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NewsCard(
+    post: NewsPost?,
+    onOpenLink: (String?) -> Unit,
+    onRefresh: () -> Unit,
+    hasMorePosts: Boolean,
+    onViewAllClick: () -> Unit,
+) {
+    val colors = LocalAppColors.current
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(text = "✍️", fontSize = 16.sp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = post?.author?.takeIf { it.isNotBlank() } ?: "F1NDLE",
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = colors.textPrimary,
+                            fontSize = 14.sp,
+                        ),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(colors.accent.copy(alpha = 0.15f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = "@F1NDLE_cn",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = colors.accent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onRefresh,
+                    modifier = Modifier.size(28.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_refresh),
+                        contentDescription = stringResource(R.string.news_refresh),
+                        tint = colors.textMuted,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+
+            if (post?.date?.isNotBlank() == true) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = post.date,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = colors.textMuted,
+                        fontSize = 11.sp,
+                    ),
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            if (post != null) {
+                if (post.title.isNotBlank()) {
+                    Text(
+                        text = post.title,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textPrimary,
+                            fontSize = 15.sp,
+                        ),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                }
+
+                SelectionContainer {
+                    Text(
+                        text = post.text,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            color = colors.textSecondary,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                        ),
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = { onOpenLink(post.link) },
+                        modifier = Modifier.height(38.dp),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_telegram),
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = colors.accent,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.news_author_tag),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                color = colors.textPrimary,
+                                fontSize = 12.sp,
+                            ),
+                        )
+                    }
+
+                    if (hasMorePosts) {
+                        TextButton(
+                            onClick = onViewAllClick,
+                            modifier = Modifier.height(38.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.news_view_all, 0).replace(" (0)", ""),
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    color = colors.accent,
+                                    fontSize = 12.sp,
+                                ),
+                            )
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    text = stringResource(R.string.news_empty),
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        color = colors.textMuted,
+                        fontSize = 13.sp,
+                    ),
+                    modifier = Modifier.padding(vertical = 12.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AllNewsDialog(
+    posts: List<NewsPost>,
+    onDismiss: () -> Unit,
+    onOpenLink: (String?) -> Unit,
+) {
+    val colors = LocalAppColors.current
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surface,
+        title = {
+            Text(
+                text = stringResource(R.string.news_all_dialog_title),
+                color = colors.textPrimary,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(360.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                items(posts, key = { it.id }) { item ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.background)
+                            .padding(14.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = item.author.ifBlank { "F1NDLE" },
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    color = colors.accent,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                            )
+                            if (item.date.isNotBlank()) {
+                                Text(
+                                    text = item.date,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        color = colors.textMuted,
+                                        fontSize = 11.sp,
+                                    ),
+                                )
+                            }
+                        }
+
+                        if (item.title.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = item.title,
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.textPrimary,
+                                ),
+                            )
+                        }
+
+                        Spacer(Modifier.height(6.dp))
+                        SelectionContainer {
+                            Text(
+                                text = item.text,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = colors.textSecondary,
+                                    lineHeight = 18.sp,
+                                ),
+                            )
+                        }
+
+                        if (!item.link.isNullOrBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = "Открыть ссылку →",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = colors.accent,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                modifier = Modifier.clickable { onOpenLink(item.link) },
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(containerColor = colors.buttonBackground),
+            ) {
+                Text(stringResource(R.string.news_close), color = colors.textPrimary)
+            }
+        },
+    )
 }

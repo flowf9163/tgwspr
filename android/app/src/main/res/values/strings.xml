@@ -112,4 +112,19 @@
     <string name="keepalive_applied_success">Защита от выгрузки успешно применена</string>
     <string name="keepalive_applied_partial">Применено частично (%1$s)</string>
     <string name="keepalive_applied_error">Ошибка: нет доступа к Root или Shizuku</string>
+
+    <!-- Плашка первого запуска -->
+    <string name="welcome_banner_title">Привет! 👋</string>
+    <string name="welcome_banner_text">Привет! Рекомендуем присоединиться к нашему сообществу (Telegram канал) для поддержки автора</string>
+    <string name="welcome_banner_action">Присоединиться к каналу</string>
+    <string name="welcome_banner_dismiss">Понятно</string>
+
+    <!-- Раздел Новости -->
+    <string name="section_news">НОВОСТИ И ЗАМЕТКИ</string>
+    <string name="news_author_tag">Канал автора</string>
+    <string name="news_view_all">Все записи (%1$d)</string>
+    <string name="news_all_dialog_title">Новости и мысли автора</string>
+    <string name="news_close">Закрыть</string>
+    <string name="news_empty">Пока нет записей</string>
+    <string name="news_refresh">Обновить</string>
 </resources>

@@ -48,6 +48,14 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
     val isApplyingKeepAlive: StateFlow<Boolean> = _isApplyingKeepAlive.asStateFlow()
 
     private val quotesManager = com.f1ndle.tgwsproxy.quotes.QuotesManager(application)
+    private val newsManager = com.f1ndle.tgwsproxy.news.NewsManager(application)
+
+    val showWelcomeBanner: StateFlow<Boolean> = repository.showWelcomeBanner
+    val newsPosts = newsManager.posts
+    val latestNewsPost = newsManager.latestPost
+
+    private val _showAllNewsDialog = MutableStateFlow(false)
+    val showAllNewsDialog: StateFlow<Boolean> = _showAllNewsDialog.asStateFlow()
 
     private val _floatingQuote = MutableStateFlow<String?>(null)
     val floatingQuote: StateFlow<String?> = _floatingQuote.asStateFlow()
@@ -60,6 +68,9 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
         refreshKeepAliveStatus()
         viewModelScope.launch {
             quotesManager.syncQuotes()
+        }
+        viewModelScope.launch {
+            newsManager.syncNews()
         }
         viewModelScope.launch {
             ProxyBridge.logs.collect { line ->
@@ -233,8 +244,31 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
         _logs.clear()
     }
 
+    fun dismissWelcomeBanner() {
+        repository.dismissWelcomeBanner()
+    }
+
+    fun joinChannelFromBanner() {
+        openTelegramChannel()
+        dismissWelcomeBanner()
+    }
+
+    fun setShowAllNewsDialog(show: Boolean) {
+        _showAllNewsDialog.value = show
+    }
+
+    fun refreshNews() {
+        viewModelScope.launch {
+            newsManager.syncNews()
+        }
+    }
+
     fun openTelegramChannel() {
-        val uri = "https://t.me/F1NDLE_cn".toUri()
+        openLinkUrl("https://t.me/F1NDLE_cn")
+    }
+
+    fun openLinkUrl(url: String) {
+        val uri = url.toUri()
         val intent = Intent(Intent.ACTION_VIEW, uri).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }

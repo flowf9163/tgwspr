@@ -74,6 +74,32 @@ class ProxySettingsRepository(context: Context) {
     private val _config = MutableStateFlow(loadConfig())
     val config: StateFlow<ProxyConfigData> = _config.asStateFlow()
 
+    private val _showWelcomeBanner = MutableStateFlow(checkShouldShowWelcomeBanner())
+    val showWelcomeBanner: StateFlow<Boolean> = _showWelcomeBanner.asStateFlow()
+
+    private fun checkShouldShowWelcomeBanner(): Boolean {
+        if (prefs.getBoolean(KEY_WELCOME_BANNER_DISMISSED, false)) {
+            return false
+        }
+        val isExistingInstall = prefs.contains(KEY_PORT) ||
+            prefs.contains(KEY_SECRET) ||
+            prefs.contains(KEY_THEME_MODE) ||
+            prefs.contains(KEY_AUTOSTART)
+
+        if (isExistingInstall) {
+            // Existing user upgrading: silently mark as dismissed so it never appears on updates
+            prefs.edit { putBoolean(KEY_WELCOME_BANNER_DISMISSED, true) }
+            return false
+        }
+        // Brand new install: show welcome banner!
+        return true
+    }
+
+    fun dismissWelcomeBanner() {
+        prefs.edit { putBoolean(KEY_WELCOME_BANNER_DISMISSED, true) }
+        _showWelcomeBanner.value = false
+    }
+
     private fun loadConfig(): ProxyConfigData {
         var secret = prefs.getString(KEY_SECRET, null)
         if (secret.isNullOrBlank()) {
@@ -180,6 +206,7 @@ class ProxySettingsRepository(context: Context) {
         const val KEY_KEEPALIVE_PROTECT_TG = "keepalive_protect_tg"
         const val KEY_KEEPALIVE_DISABLE_PHANTOM = "keepalive_disable_phantom"
         const val KEY_KEEPALIVE_OOM_LOCK = "keepalive_oom_lock"
+        const val KEY_WELCOME_BANNER_DISMISSED = "welcome_banner_dismissed"
 
         fun generateSecret(): String {
             val bytes = ByteArray(16)
