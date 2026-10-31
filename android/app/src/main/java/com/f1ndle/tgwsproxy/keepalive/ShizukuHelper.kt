@@ -1,6 +1,5 @@
 package com.f1ndle.tgwsproxy.keepalive
 
-import android.content.Context
 import android.content.pm.PackageManager
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +31,7 @@ object ShizukuHelper {
     fun hasPermission(): Boolean {
         if (!isRunning()) return false
         return try {
-            if (Shizuku.isPre_V11()) {
+            if (Shizuku.isPreV11()) {
                 false
             } else {
                 Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
@@ -72,7 +71,16 @@ object ShizukuHelper {
         }
 
         try {
-            val process = Shizuku.newProcess(arrayOf("sh"), null, null)
+            // Shizuku.newProcess is hidden / private in Shizuku 13.x; access via reflection.
+            val method = Shizuku::class.java.getDeclaredMethod(
+                "newProcess",
+                Array<String>::class.java,
+                Array<String>::class.java,
+                String::class.java,
+            )
+            method.isAccessible = true
+            val process = method.invoke(null, arrayOf("sh"), null, null) as? java.lang.Process
+                ?: return@withContext CommandResult(false, "Shizuku process could not be started")
             val output = StringBuilder()
             val error = StringBuilder()
 
