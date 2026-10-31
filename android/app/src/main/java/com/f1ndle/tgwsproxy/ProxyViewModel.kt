@@ -54,6 +54,10 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         ProxyBridge.syncFromNative()
+        com.f1ndle.tgwsproxy.keepalive.ShizukuHelper.init {
+            refreshKeepAliveStatus()
+        }
+        refreshKeepAliveStatus()
         viewModelScope.launch {
             quotesManager.syncQuotes()
         }
@@ -165,12 +169,19 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshKeepAliveStatus() {
         viewModelScope.launch {
-            _keepAliveStatus.value = com.f1ndle.tgwsproxy.keepalive.KeepAliveManager.checkStatus()
+            _keepAliveStatus.value = com.f1ndle.tgwsproxy.keepalive.KeepAliveManager.checkStatus(getApplication())
         }
     }
 
     fun requestShizukuPermission() {
-        com.f1ndle.tgwsproxy.keepalive.ShizukuHelper.requestPermission()
+        val sent = com.f1ndle.tgwsproxy.keepalive.ShizukuHelper.requestPermission()
+        if (!sent) {
+            refreshKeepAliveStatus()
+        }
+    }
+
+    fun openShizukuApp() {
+        com.f1ndle.tgwsproxy.keepalive.ShizukuHelper.openShizukuApp(getApplication())
     }
 
     fun applyKeepAliveNow() {

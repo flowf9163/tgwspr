@@ -9,6 +9,7 @@ data class KeepAliveStatus(
     val rootAvailable: Boolean = false,
     val shizukuRunning: Boolean = false,
     val shizukuPermission: Boolean = false,
+    val shizukuInstalled: Boolean = false,
 )
 
 sealed class KeepAliveExecutionResult {

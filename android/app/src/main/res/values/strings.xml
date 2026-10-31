@@ -107,6 +107,8 @@
     <string name="setting_keepalive_status_shizuku_none">Shizuku: не запущен</string>
     <string name="setting_keepalive_dialog_title">Настройки Keep-Alive</string>
     <string name="setting_keepalive_request_permission">Разрешить в Shizuku</string>
+    <string name="setting_keepalive_open_shizuku">Открыть Shizuku</string>
+    <string name="setting_keepalive_refresh_status">Обновить статус</string>
     <string name="keepalive_applied_success">Защита от выгрузки успешно применена</string>
     <string name="keepalive_applied_partial">Применено частично (%1$s)</string>
     <string name="keepalive_applied_error">Ошибка: нет доступа к Root или Shizuku</string>

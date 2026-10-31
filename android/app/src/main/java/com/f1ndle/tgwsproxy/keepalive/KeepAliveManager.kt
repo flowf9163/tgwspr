@@ -23,14 +23,16 @@ object KeepAliveManager {
         "org.forkgram.messenger",
     )
 
-    suspend fun checkStatus(): KeepAliveStatus = withContext(Dispatchers.IO) {
+    suspend fun checkStatus(context: Context? = null): KeepAliveStatus = withContext(Dispatchers.IO) {
         val rootOk = RootHelper.isRootAvailable()
         val shizukuRunning = ShizukuHelper.isRunning()
         val shizukuPerm = if (shizukuRunning) ShizukuHelper.hasPermission() else false
+        val shizukuInstalled = if (context != null) ShizukuHelper.isShizukuInstalled(context) else false
         KeepAliveStatus(
             rootAvailable = rootOk,
             shizukuRunning = shizukuRunning,
             shizukuPermission = shizukuPerm,
+            shizukuInstalled = shizukuInstalled,
         )
     }
 

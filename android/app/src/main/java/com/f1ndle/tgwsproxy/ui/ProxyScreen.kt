@@ -933,6 +933,15 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                             modifier = Modifier
                                 .weight(1f)
                                 .background(shizukuBg, RoundedCornerShape(8.dp))
+                                .clickable {
+                                    if (!keepAliveStatus.shizukuRunning && keepAliveStatus.shizukuInstalled) {
+                                        viewModel.openShizukuApp()
+                                    } else if (keepAliveStatus.shizukuRunning && !keepAliveStatus.shizukuPermission) {
+                                        viewModel.requestShizukuPermission()
+                                    } else {
+                                        viewModel.refreshKeepAliveStatus()
+                                    }
+                                }
                                 .padding(8.dp),
                         ) {
                             Text(
@@ -954,6 +963,19 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                         ) {
                             Text(
                                 text = stringResource(R.string.setting_keepalive_request_permission),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.accent,
+                            )
+                        }
+                    } else if (!keepAliveStatus.shizukuRunning && keepAliveStatus.shizukuInstalled) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = viewModel::openShizukuApp,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(8.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.setting_keepalive_open_shizuku),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = colors.accent,
                             )
