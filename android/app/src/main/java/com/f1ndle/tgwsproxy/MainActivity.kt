@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         ProxyBridge.syncFromNative()
         updateViewModel.onResume()
+        viewModel.refreshKeepAliveStatus()
     }
 }
 

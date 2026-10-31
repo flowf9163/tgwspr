@@ -83,4 +83,31 @@
     <string name="setting_quick_settings_tile_desc">Добавить переключатель в панель быстрых настроек</string>
     <string name="tile_added_success">Плитка добавлена в шторку</string>
     <string name="tile_manual_add_hint">Откройте шторку быстрых настроек, нажмите «Изменить» (карандаш) и перетащите плитку TG WS Proxy</string>
+
+    <!-- Экспериментальные функции (Keep-Alive) -->
+    <string name="section_experimental">ЭКСПЕРИМЕНТАЛЬНЫЕ ФУНКЦИИ</string>
+    <string name="setting_keepalive_title">Защита от выгрузки</string>
+    <string name="setting_keepalive_desc">Предотвращает закрытие сервиса и клиентов Telegram</string>
+    <string name="setting_keepalive_mode_title">Метод применения</string>
+    <string name="setting_keepalive_mode_auto">Автовыбор (Root / Shizuku)</string>
+    <string name="setting_keepalive_mode_root">Root (Superuser su)</string>
+    <string name="setting_keepalive_mode_shizuku">Shizuku (ADB API)</string>
+    <string name="setting_keepalive_protect_tg_title">Защищать Telegram</string>
+    <string name="setting_keepalive_protect_tg_desc">Добавить клиенты Telegram в исключения энергосбережения</string>
+    <string name="setting_keepalive_disable_phantom_title">Отключить Phantom Killer</string>
+    <string name="setting_keepalive_disable_phantom_desc">Снять лимит 32 фоновых подпроцессов (Android 12+)</string>
+    <string name="setting_keepalive_oom_lock_title">Фиксировать OOM Score (-1000)</string>
+    <string name="setting_keepalive_oom_lock_desc">Максимальный приоритет памяти (только с Root)</string>
+    <string name="setting_keepalive_apply_now">Применить сейчас</string>
+    <string name="setting_keepalive_applying">Применение…</string>
+    <string name="setting_keepalive_status_root_ok">Root: доступен</string>
+    <string name="setting_keepalive_status_root_none">Root: не обнаружен</string>
+    <string name="setting_keepalive_status_shizuku_ok">Shizuku: подключен</string>
+    <string name="setting_keepalive_status_shizuku_permission">Shizuku: требуется разрешение</string>
+    <string name="setting_keepalive_status_shizuku_none">Shizuku: не запущен</string>
+    <string name="setting_keepalive_dialog_title">Настройки Keep-Alive</string>
+    <string name="setting_keepalive_request_permission">Разрешить в Shizuku</string>
+    <string name="keepalive_applied_success">Защита от выгрузки успешно применена</string>
+    <string name="keepalive_applied_partial">Применено частично (%1$s)</string>
+    <string name="keepalive_applied_error">Ошибка: нет доступа к Root или Shizuku</string>
 </resources>

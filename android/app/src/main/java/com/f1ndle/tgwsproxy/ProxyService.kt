@@ -113,6 +113,17 @@ class ProxyService : Service() {
             ProxyBridge.setRunning(true)
             if (NativeProxy.nativeIsRunning()) {
                 goForeground(getString(R.string.status_running))
+                scope.launch(Dispatchers.IO) {
+                    val repo = ProxySettingsRepository(this@ProxyService)
+                    val config = repo.config.value
+                    if (config.keepAliveEnabled) {
+                        try {
+                            com.f1ndle.tgwsproxy.keepalive.KeepAliveManager.applyKeepAlive(this@ProxyService, config)
+                        } catch (e: Throwable) {
+                            android.util.Log.e("ProxyService", "Failed to apply keep-alive", e)
+                        }
+                    }
+                }
             } else {
                 // The worker may already have exited (e.g. a --check run that
                 // finished during nativeStart) before the optimistic flip, in

@@ -18,6 +18,11 @@ data class ProxyConfigData(
     val secret: String = "",
     val quiet: Boolean = true,
     val themeMode: String = "dark",
+    val keepAliveEnabled: Boolean = false,
+    val keepAliveMode: String = "auto",
+    val keepAliveProtectTelegram: Boolean = true,
+    val keepAliveDisablePhantom: Boolean = true,
+    val keepAliveOomLock: Boolean = true,
 ) {
     fun buildCliArgs(): String {
         val parts = mutableListOf<String>()
@@ -86,7 +91,37 @@ class ProxySettingsRepository(context: Context) {
             secret = secret,
             quiet = prefs.getBoolean(KEY_QUIET, true),
             themeMode = prefs.getString(KEY_THEME_MODE, "dark") ?: "dark",
+            keepAliveEnabled = prefs.getBoolean(KEY_KEEPALIVE_ENABLED, false),
+            keepAliveMode = prefs.getString(KEY_KEEPALIVE_MODE, "auto") ?: "auto",
+            keepAliveProtectTelegram = prefs.getBoolean(KEY_KEEPALIVE_PROTECT_TG, true),
+            keepAliveDisablePhantom = prefs.getBoolean(KEY_KEEPALIVE_DISABLE_PHANTOM, true),
+            keepAliveOomLock = prefs.getBoolean(KEY_KEEPALIVE_OOM_LOCK, true),
         )
+    }
+
+    fun updateKeepAliveEnabled(value: Boolean) {
+        prefs.edit { putBoolean(KEY_KEEPALIVE_ENABLED, value) }
+        _config.value = _config.value.copy(keepAliveEnabled = value)
+    }
+
+    fun updateKeepAliveMode(value: String) {
+        prefs.edit { putString(KEY_KEEPALIVE_MODE, value) }
+        _config.value = _config.value.copy(keepAliveMode = value)
+    }
+
+    fun updateKeepAliveProtectTelegram(value: Boolean) {
+        prefs.edit { putBoolean(KEY_KEEPALIVE_PROTECT_TG, value) }
+        _config.value = _config.value.copy(keepAliveProtectTelegram = value)
+    }
+
+    fun updateKeepAliveDisablePhantom(value: Boolean) {
+        prefs.edit { putBoolean(KEY_KEEPALIVE_DISABLE_PHANTOM, value) }
+        _config.value = _config.value.copy(keepAliveDisablePhantom = value)
+    }
+
+    fun updateKeepAliveOomLock(value: Boolean) {
+        prefs.edit { putBoolean(KEY_KEEPALIVE_OOM_LOCK, value) }
+        _config.value = _config.value.copy(keepAliveOomLock = value)
     }
 
     fun updateAutostart(value: Boolean) {
@@ -140,6 +175,11 @@ class ProxySettingsRepository(context: Context) {
         const val KEY_SECRET = "secret"
         const val KEY_QUIET = "quiet"
         const val KEY_THEME_MODE = "theme_mode"
+        const val KEY_KEEPALIVE_ENABLED = "keepalive_enabled"
+        const val KEY_KEEPALIVE_MODE = "keepalive_mode"
+        const val KEY_KEEPALIVE_PROTECT_TG = "keepalive_protect_tg"
+        const val KEY_KEEPALIVE_DISABLE_PHANTOM = "keepalive_disable_phantom"
+        const val KEY_KEEPALIVE_OOM_LOCK = "keepalive_oom_lock"
 
         fun generateSecret(): String {
             val bytes = ByteArray(16)

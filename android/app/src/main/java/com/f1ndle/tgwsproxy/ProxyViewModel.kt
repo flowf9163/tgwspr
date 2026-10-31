@@ -38,6 +38,15 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
     private val _showPortDialog = MutableStateFlow(false)
     val showPortDialog: StateFlow<Boolean> = _showPortDialog.asStateFlow()
 
+    private val _showKeepAliveDialog = MutableStateFlow(false)
+    val showKeepAliveDialog: StateFlow<Boolean> = _showKeepAliveDialog.asStateFlow()
+
+    private val _keepAliveStatus = MutableStateFlow(com.f1ndle.tgwsproxy.keepalive.KeepAliveStatus())
+    val keepAliveStatus: StateFlow<com.f1ndle.tgwsproxy.keepalive.KeepAliveStatus> = _keepAliveStatus.asStateFlow()
+
+    private val _isApplyingKeepAlive = MutableStateFlow(false)
+    val isApplyingKeepAlive: StateFlow<Boolean> = _isApplyingKeepAlive.asStateFlow()
+
     init {
         ProxyBridge.syncFromNative()
         viewModelScope.launch {
@@ -102,6 +111,75 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun updateQuiet(quiet: Boolean) = repository.updateQuiet(quiet)
     fun updateThemeMode(mode: String) = repository.updateThemeMode(mode)
+
+    fun updateKeepAliveEnabled(enabled: Boolean) {
+        repository.updateKeepAliveEnabled(enabled)
+        if (enabled) {
+            refreshKeepAliveStatus()
+        }
+    }
+
+    fun updateKeepAliveMode(mode: String) {
+        repository.updateKeepAliveMode(mode)
+    }
+
+    fun updateKeepAliveProtectTelegram(enabled: Boolean) {
+        repository.updateKeepAliveProtectTelegram(enabled)
+    }
+
+    fun updateKeepAliveDisablePhantom(enabled: Boolean) {
+        repository.updateKeepAliveDisablePhantom(enabled)
+    }
+
+    fun updateKeepAliveOomLock(enabled: Boolean) {
+        repository.updateKeepAliveOomLock(enabled)
+    }
+
+    fun setShowKeepAliveDialog(show: Boolean) {
+        _showKeepAliveDialog.value = show
+        if (show) {
+            refreshKeepAliveStatus()
+        }
+    }
+
+    fun refreshKeepAliveStatus() {
+        viewModelScope.launch {
+            _keepAliveStatus.value = com.f1ndle.tgwsproxy.keepalive.KeepAliveManager.checkStatus()
+        }
+    }
+
+    fun requestShizukuPermission() {
+        com.f1ndle.tgwsproxy.keepalive.ShizukuHelper.requestPermission()
+    }
+
+    fun applyKeepAliveNow() {
+        viewModelScope.launch {
+            _isApplyingKeepAlive.value = true
+            val app = getApplication<Application>()
+            try {
+                val result = com.f1ndle.tgwsproxy.keepalive.KeepAliveManager.applyKeepAlive(app, config.value)
+                when (result) {
+                    is com.f1ndle.tgwsproxy.keepalive.KeepAliveExecutionResult.Success -> {
+                        ProxyBridge.reportMessage(app.getString(R.string.keepalive_applied_success))
+                    }
+                    is com.f1ndle.tgwsproxy.keepalive.KeepAliveExecutionResult.Partial -> {
+                        ProxyBridge.reportMessage(app.getString(R.string.keepalive_applied_partial, result.warning))
+                    }
+                    is com.f1ndle.tgwsproxy.keepalive.KeepAliveExecutionResult.Error -> {
+                        ProxyBridge.reportMessage(result.reason)
+                    }
+                    com.f1ndle.tgwsproxy.keepalive.KeepAliveExecutionResult.Disabled -> {
+                        ProxyBridge.reportMessage(app.getString(R.string.setting_keepalive_desc))
+                    }
+                }
+            } catch (e: Throwable) {
+                ProxyBridge.reportMessage(e.message ?: app.getString(R.string.keepalive_applied_error))
+            } finally {
+                _isApplyingKeepAlive.value = false
+                refreshKeepAliveStatus()
+            }
+        }
+    }
 
     fun setShowLogsSheet(show: Boolean) {
         _showLogsSheet.value = show

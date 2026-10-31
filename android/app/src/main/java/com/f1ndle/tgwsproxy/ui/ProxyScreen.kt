@@ -195,6 +195,9 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
     val showDomainDialog by viewModel.showDomainDialog.collectAsStateWithLifecycle()
     val showThemeDialog by viewModel.showThemeDialog.collectAsStateWithLifecycle()
     val showPortDialog by viewModel.showPortDialog.collectAsStateWithLifecycle()
+    val showKeepAliveDialog by viewModel.showKeepAliveDialog.collectAsStateWithLifecycle()
+    val keepAliveStatus by viewModel.keepAliveStatus.collectAsStateWithLifecycle()
+    val isApplyingKeepAlive by viewModel.isApplyingKeepAlive.collectAsStateWithLifecycle()
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
 
     val scrollState = rememberScrollState()
@@ -517,6 +520,54 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
 
             Spacer(Modifier.height(24.dp))
 
+            // Experimental Features Section
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = stringResource(R.string.section_experimental),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = colors.accent,
+                        letterSpacing = 1.sp,
+                        fontSize = 12.sp,
+                    ),
+                    modifier = Modifier.padding(bottom = 12.dp, start = 4.dp),
+                )
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = colors.surface),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                    ) {
+                        SettingSwitchItem(
+                            title = stringResource(R.string.setting_keepalive_title),
+                            subtitle = stringResource(R.string.setting_keepalive_desc),
+                            checked = config.keepAliveEnabled,
+                            onCheckedChange = viewModel::updateKeepAliveEnabled,
+                        )
+
+                        if (config.keepAliveEnabled) {
+                            val modeSubtitle = when (config.keepAliveMode) {
+                                "root" -> stringResource(R.string.setting_keepalive_mode_root)
+                                "shizuku" -> stringResource(R.string.setting_keepalive_mode_shizuku)
+                                else -> stringResource(R.string.setting_keepalive_mode_auto)
+                            }
+                            SettingClickableItem(
+                                title = stringResource(R.string.setting_keepalive_mode_title),
+                                subtitle = "$modeSubtitle · Настроить",
+                                onClick = { viewModel.setShowKeepAliveDialog(true) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(24.dp))
+
             // Community & Updates Section
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
@@ -761,6 +812,265 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
             },
             confirmButton = {
                 TextButton(onClick = { viewModel.setShowThemeDialog(false) }) {
+                    Text(stringResource(R.string.cancel), color = colors.textSecondary)
+                }
+            },
+        )
+    }
+
+    // KeepAlive Settings Dialog
+    if (showKeepAliveDialog) {
+        val modeOptions = listOf(
+            "auto" to stringResource(R.string.setting_keepalive_mode_auto),
+            "root" to stringResource(R.string.setting_keepalive_mode_root),
+            "shizuku" to stringResource(R.string.setting_keepalive_mode_shizuku),
+        )
+
+        AlertDialog(
+            onDismissRequest = { viewModel.setShowKeepAliveDialog(false) },
+            containerColor = colors.surface,
+            title = {
+                Text(
+                    text = stringResource(R.string.setting_keepalive_dialog_title),
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    // Status summary cards
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        // Root status card
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .background(
+                                    if (keepAliveStatus.rootAvailable) colors.statusGreen.copy(alpha = 0.15f) else colors.statusRed.copy(alpha = 0.15f),
+                                    RoundedCornerShape(8.dp),
+                                )
+                                .padding(8.dp),
+                        ) {
+                            Text(
+                                text = if (keepAliveStatus.rootAvailable) {
+                                    stringResource(R.string.setting_keepalive_status_root_ok)
+                                } else {
+                                    stringResource(R.string.setting_keepalive_status_root_none)
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = if (keepAliveStatus.rootAvailable) colors.statusGreen else colors.textSecondary,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                            )
+                        }
+
+                        // Shizuku status card
+                        val (shizukuBg, shizukuColor, shizukuText) = when {
+                            keepAliveStatus.shizukuRunning && keepAliveStatus.shizukuPermission ->
+                                Triple(colors.statusGreen.copy(alpha = 0.15f), colors.statusGreen, stringResource(R.string.setting_keepalive_status_shizuku_ok))
+                            keepAliveStatus.shizukuRunning ->
+                                Triple(colors.accent.copy(alpha = 0.15f), colors.accent, stringResource(R.string.setting_keepalive_status_shizuku_permission))
+                            else ->
+                                Triple(colors.statusRed.copy(alpha = 0.15f), colors.textSecondary, stringResource(R.string.setting_keepalive_status_shizuku_none))
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .background(shizukuBg, RoundedCornerShape(8.dp))
+                                .padding(8.dp),
+                        ) {
+                            Text(
+                                text = shizukuText,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = shizukuColor,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                            )
+                        }
+                    }
+
+                    if (keepAliveStatus.shizukuRunning && !keepAliveStatus.shizukuPermission) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = viewModel::requestShizukuPermission,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(8.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.setting_keepalive_request_permission),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.accent,
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(16.dp))
+
+                    Text(
+                        text = stringResource(R.string.setting_keepalive_mode_title),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = colors.accent,
+                        ),
+                    )
+
+                    modeOptions.forEach { (mode, label) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { viewModel.updateKeepAliveMode(mode) }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = config.keepAliveMode == mode,
+                                onClick = { viewModel.updateKeepAliveMode(mode) },
+                                colors = RadioButtonDefaults.colors(
+                                    selectedColor = colors.accent,
+                                    unselectedColor = colors.textSecondary,
+                                ),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = label,
+                                color = colors.textPrimary,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+
+                    // KeepAlive Switches inside dialog
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { viewModel.updateKeepAliveProtectTelegram(!config.keepAliveProtectTelegram) }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.setting_keepalive_protect_tg_title),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.textPrimary,
+                                ),
+                            )
+                            Text(
+                                text = stringResource(R.string.setting_keepalive_protect_tg_desc),
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = colors.textSecondary,
+                                    fontSize = 12.sp,
+                                ),
+                            )
+                        }
+                        Switch(
+                            checked = config.keepAliveProtectTelegram,
+                            onCheckedChange = viewModel::updateKeepAliveProtectTelegram,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = if (colors.isDark) Color(0xFF1B2A4A) else Color.White,
+                                checkedTrackColor = colors.accent,
+                                uncheckedThumbColor = colors.switchUncheckedThumb,
+                                uncheckedTrackColor = colors.switchUncheckedTrack,
+                                uncheckedBorderColor = Color.Transparent,
+                            ),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { viewModel.updateKeepAliveDisablePhantom(!config.keepAliveDisablePhantom) }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.setting_keepalive_disable_phantom_title),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.textPrimary,
+                                ),
+                            )
+                            Text(
+                                text = stringResource(R.string.setting_keepalive_disable_phantom_desc),
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = colors.textSecondary,
+                                    fontSize = 12.sp,
+                                ),
+                            )
+                        }
+                        Switch(
+                            checked = config.keepAliveDisablePhantom,
+                            onCheckedChange = viewModel::updateKeepAliveDisablePhantom,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = if (colors.isDark) Color(0xFF1B2A4A) else Color.White,
+                                checkedTrackColor = colors.accent,
+                                uncheckedThumbColor = colors.switchUncheckedThumb,
+                                uncheckedTrackColor = colors.switchUncheckedTrack,
+                                uncheckedBorderColor = Color.Transparent,
+                            ),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { viewModel.updateKeepAliveOomLock(!config.keepAliveOomLock) }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.setting_keepalive_oom_lock_title),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.textPrimary,
+                                ),
+                            )
+                            Text(
+                                text = stringResource(R.string.setting_keepalive_oom_lock_desc),
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = colors.textSecondary,
+                                    fontSize = 12.sp,
+                                ),
+                            )
+                        }
+                        Switch(
+                            checked = config.keepAliveOomLock,
+                            onCheckedChange = viewModel::updateKeepAliveOomLock,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = if (colors.isDark) Color(0xFF1B2A4A) else Color.White,
+                                checkedTrackColor = colors.accent,
+                                uncheckedThumbColor = colors.switchUncheckedThumb,
+                                uncheckedTrackColor = colors.switchUncheckedTrack,
+                                uncheckedBorderColor = Color.Transparent,
+                            ),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = viewModel::applyKeepAliveNow,
+                    enabled = !isApplyingKeepAlive,
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
+                ) {
+                    Text(
+                        text = if (isApplyingKeepAlive) stringResource(R.string.setting_keepalive_applying) else stringResource(R.string.setting_keepalive_apply_now),
+                        color = Color.White,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.setShowKeepAliveDialog(false) }) {
                     Text(stringResource(R.string.cancel), color = colors.textSecondary)
                 }
             },
