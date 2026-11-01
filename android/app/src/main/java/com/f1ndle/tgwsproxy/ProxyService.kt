@@ -1,5 +1,6 @@
 package com.f1ndle.tgwsproxy
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -11,6 +12,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -79,11 +81,55 @@ class ProxyService : Service() {
         return START_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        if (proxyStarted || NativeProxy.nativeIsRunning()) {
+            goForeground(getString(R.string.status_running))
+            scheduleRevivalAlarm()
+        }
+    }
+
     override fun onDestroy() {
+        val unexpectedKill = proxyStarted
+        if (unexpectedKill) {
+            scheduleRevivalAlarm()
+        }
         scope.cancel()
         stopNative()
         ProxyTileService.requestUpdate(this)
         super.onDestroy()
+    }
+
+    private fun scheduleRevivalAlarm() {
+        try {
+            val restartIntent = Intent(applicationContext, ProxyService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_ARGS, prefs().getString(PREF_ARGS, null) ?: ProxySettingsRepository.getSavedArgs(this@ProxyService))
+            }
+            val pendingIntent = PendingIntent.getService(
+                applicationContext,
+                REVIVAL_REQUEST_CODE,
+                restartIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val triggerTime = SystemClock.elapsedRealtime() + 1000
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                alarmManager.setExactAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    triggerTime,
+                    pendingIntent
+                )
+            } else {
+                alarmManager.setExact(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    triggerTime,
+                    pendingIntent
+                )
+            }
+        } catch (e: Throwable) {
+            android.util.Log.e("ProxyService", "Failed to schedule revival alarm", e)
+        }
     }
 
     override fun onTrimMemory(level: Int) {
@@ -146,15 +192,13 @@ class ProxyService : Service() {
 
     private fun stopProxy() {
         proxyStarted = false
-        // Deliberately no `ProxyBridge.setRunning(false)` here.  The shim
-        // refuses to start while the previous run is winding down, and the
-        // worker only reports the stop once it is startable again, so
-        // answering for it would put a Start button in front of the user
-        // before a start could be accepted: tap Stop, tap Start, and the
-        // shim's internal "proxy is still stopping" lands in the error line.
-        // Leaving the running state is [stopNative]'s call instead: it waits
-        // for the worker's report and answers for it only when none is coming
-        // or none arrives.
+        scope.launch(Dispatchers.IO) {
+            try {
+                com.f1ndle.tgwsproxy.keepalive.KeepAliveManager.stopKeepAlive(this@ProxyService)
+            } catch (e: Throwable) {
+                android.util.Log.e("ProxyService", "Failed to stop keep-alive", e)
+            }
+        }
         stopNative()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -195,6 +239,9 @@ class ProxyService : Service() {
             .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .addAction(0, getString(R.string.stop), stop)
 
         if (largeIcon != null) {
@@ -217,6 +264,7 @@ class ProxyService : Service() {
 
         private const val CHANNEL_ID = "proxy"
         private const val NOTIFICATION_ID = 1
+        private const val REVIVAL_REQUEST_CODE = 999
 
         /**
          * Runs the native shutdown off the main thread.  It has to outlive the

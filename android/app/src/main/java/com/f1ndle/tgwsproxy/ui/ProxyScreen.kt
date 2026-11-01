@@ -1223,6 +1223,24 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                             ),
                         )
                     }
+
+                    Spacer(Modifier.height(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(colors.background)
+                            .padding(10.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.setting_keepalive_tip),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = colors.textSecondary,
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp,
+                            ),
+                        )
+                    }
                 }
             },
             confirmButton = {

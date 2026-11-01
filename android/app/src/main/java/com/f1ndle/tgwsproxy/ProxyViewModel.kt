@@ -152,6 +152,10 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
         repository.updateKeepAliveEnabled(enabled)
         if (enabled) {
             refreshKeepAliveStatus()
+        } else {
+            viewModelScope.launch {
+                com.f1ndle.tgwsproxy.keepalive.KeepAliveManager.stopKeepAlive(getApplication())
+            }
         }
     }
 
