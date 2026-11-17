@@ -57,12 +57,13 @@ impl std::error::Error for RunError {
     }
 }
 
-/// Bound address and `tg://` link, handed to [`run_with_listen`] once the
+/// Bound address and `tg://` links, handed to [`run_with_listen`] once the
 /// listener is up and the startup banner has been logged.
 #[derive(Clone, Debug)]
 pub struct ListenInfo {
     pub addr: SocketAddr,
     pub tg_link: String,
+    pub socks5_link: String,
 }
 
 /// Install the rustls `ring` provider if nothing else has yet.
@@ -189,6 +190,11 @@ pub async fn run_with_listen(
         listen_port,
         config.link_secret()
     );
+    let socks5_link = format!(
+        "tg://socks?server={}&port={}",
+        link_host,
+        listen_port
+    );
 
     info!("{}", "=".repeat(60));
     info!(
@@ -267,8 +273,9 @@ pub async fn run_with_listen(
         max_connections, fd_limit
     );
     info!("{}", "=".repeat(60));
-    info!("  Telegram proxy link (use this on all devices):");
-    info!("    {}", tg_link);
+    info!("  Telegram proxy links (use either in Telegram):");
+    info!("    MTProto: {}", tg_link);
+    info!("    SOCKS5:  {}", socks5_link);
     if config.secrets.len() > 1 {
         info!("  Additional per-user proxy links:");
         for secret in &config.secrets[1..] {
@@ -299,6 +306,7 @@ pub async fn run_with_listen(
     on_listen(ListenInfo {
         addr: bound_addr,
         tg_link,
+        socks5_link,
     });
 
     // ── Connection pool warm-up ───────────────────────────────────────────

@@ -455,6 +455,32 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                             ),
                         )
                     }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    // Apply SOCKS5 in Telegram Button
+                    OutlinedButton(
+                        onClick = viewModel::openSocks5Link,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp),
+                        shape = RoundedCornerShape(16.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_telegram),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = colors.accent,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Подключить SOCKS5 (обход без секрета)",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                            ),
+                        )
+                    }
                 }
             }
 

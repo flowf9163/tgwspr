@@ -66,6 +66,9 @@ data class ProxyConfigData(
 
     val expectedTgLink: String
         get() = "tg://proxy?server=127.0.0.1&port=$port&secret=$secret"
+
+    val expectedSocks5Link: String
+        get() = "tg://socks?server=127.0.0.1&port=$port"
 }
 
 class ProxySettingsRepository(context: Context) {

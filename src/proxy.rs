@@ -44,7 +44,7 @@ use tungstenite::Message;
 use crate::config::{Config, MtProtoProxy};
 use crate::crypto::{
     AesCtr256, ConnectionCiphers, ProtoTag, build_connection_ciphers, generate_client_handshake,
-    generate_relay_init, parse_handshake,
+    generate_relay_init, make_cipher, parse_handshake,
 };
 use crate::faketls::{
     TLS_MAX_RECORD_PAYLOAD, TLS_RECORD_HANDSHAKE, build_faketls_client_hello,
@@ -403,6 +403,15 @@ pub async fn handle_client_with_runtime(
 ) {
     let label = peer;
     let _ = stream.set_nodelay(true);
+
+    // Auto-detect SOCKS5 inbound: check if first byte is 0x05 (SOCKS5 protocol version)
+    let mut peek_buf = [0u8; 1];
+    if let Ok(1) = stream.peek(&mut peek_buf).await {
+        if peek_buf[0] == 0x05 {
+            handle_socks5_stream(stream, peer, config, pool, runtime).await;
+            return;
+        }
+    }
 
     let secrets = config.normalized_secrets();
     let timeouts = Timeouts::from_config(&config);
@@ -1927,6 +1936,294 @@ async fn read_inbound_handshake(
         Err(e) => {
             debug!("[{}] read handshake: {}", label, e);
             None
+        }
+    }
+}
+
+// ─── SOCKS5 Inbound Handling ──────────────────────────────────────────────────
+
+fn dc_from_socks5_init(init: &[u8; 64]) -> Option<(u32, bool)> {
+    let key = &init[8..40];
+    let iv = &init[40..56];
+    let mut cipher = make_cipher(key, iv);
+    let mut keystream = [0u8; 64];
+    cipher.apply_keystream(&mut keystream);
+    let mut plain = [0u8; 8];
+    for i in 0..8 {
+        plain[i] = init[56 + i] ^ keystream[56 + i];
+    }
+    let proto = u32::from_le_bytes(plain[0..4].try_into().ok()?);
+    if proto != 0xefefefef && proto != 0xeeeeeeee && proto != 0xdddddddd {
+        return None;
+    }
+    let dc_raw = i16::from_le_bytes(plain[4..6].try_into().ok()?);
+    let dc_abs = dc_raw.unsigned_abs() as u32;
+    if (1..=5).contains(&dc_abs) || dc_abs == 203 {
+        let is_media = dc_raw < 0;
+        Some((dc_abs, is_media))
+    } else {
+        None
+    }
+}
+
+fn dc_from_ip(ip: std::net::IpAddr) -> (u32, bool) {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let octets = v4.octets();
+            match (octets[0], octets[1], octets[2]) {
+                (149, 154, 175) if octets[3] == 100 => (3, false),
+                (149, 154, 175) => (1, false),
+                (149, 154, 167) if octets[3] >= 150 => (2, true),
+                (149, 154, 167) if octets[3] == 91 || octets[3] == 92 => (4, false),
+                (149, 154, 167) => (2, false),
+                (149, 154, 165) => (4, false),
+                (91, 108, 56) => (5, false),
+                (91, 108, 4) => (1, false),
+                (91, 108, 8) => (2, false),
+                (91, 108, 12) => (4, false),
+                (91, 108, 16) => (2, false),
+                (91, 108, 20) => (5, false),
+                _ => (2, false),
+            }
+        }
+        std::net::IpAddr::V6(_) => (2, false),
+    }
+}
+
+async fn bridge_socks5_ws(
+    mut reader: OwnedReadHalf,
+    mut writer: OwnedWriteHalf,
+    ws: TgWsStream,
+    init: [u8; 64],
+    label: SocketAddr,
+    dc: u32,
+    is_media: bool,
+) {
+    let (mut ws_sink, mut ws_source) = ws.split();
+    let start = Instant::now();
+    let bytes_up = Arc::new(StdMutex::new(0));
+    let bytes_down = Arc::new(StdMutex::new(0));
+
+    let upload = tokio::spawn({
+        let bytes_up = Arc::clone(&bytes_up);
+        async move {
+            if ws_sink.send(Message::Binary(init.to_vec())).await.is_err() {
+                return;
+            }
+            *bytes_up.lock().unwrap() += 64;
+
+            let mut buf = vec![0u8; CLIENT_READ_BUF_SIZE];
+            loop {
+                let n = match tokio::time::timeout(BRIDGE_INACTIVITY_TIMEOUT, reader.read(&mut buf)).await {
+                    Ok(Ok(0)) | Ok(Err(_)) | Err(_) => break,
+                    Ok(Ok(n)) => n,
+                };
+                if ws_sink.send(Message::Binary(buf[..n].to_vec())).await.is_err() {
+                    break;
+                }
+                *bytes_up.lock().unwrap() += n as u64;
+            }
+        }
+    });
+
+    let download = {
+        let bytes_down = Arc::clone(&bytes_down);
+        async move {
+            loop {
+                let data = match tokio::time::timeout(BRIDGE_INACTIVITY_TIMEOUT, ws_source.next()).await {
+                    Ok(Some(Ok(Message::Binary(b)))) => b,
+                    Ok(Some(Ok(Message::Text(t)))) => t.into_bytes(),
+                    Ok(Some(Ok(Message::Ping(_)))) | Ok(Some(Ok(Message::Pong(_)))) => continue,
+                    _ => break,
+                };
+
+                let len = data.len() as u64;
+                if writer.write_all(&data).await.is_err() {
+                    break;
+                }
+
+                *bytes_down.lock().unwrap() += len;
+            }
+        }
+    };
+
+    let closed_by = join_bridge(upload, download).await;
+    let bytes_up = *bytes_up.lock().unwrap();
+    let bytes_down = *bytes_down.lock().unwrap();
+
+    log_session_closed(
+        label, dc, is_media, "SOCKS5-WS", closed_by, bytes_up, bytes_down, start,
+    );
+}
+
+async fn handle_socks5_stream(
+    mut stream: TcpStream,
+    peer: SocketAddr,
+    config: Arc<Config>,
+    pool: Arc<WsPool>,
+    runtime: Arc<Runtime>,
+) {
+    let label = peer;
+    let timeouts = Timeouts::from_config(&config);
+
+    // 1. Read SOCKS5 greeting
+    let mut ver_nmethods = [0u8; 2];
+    if tokio::time::timeout(timeouts.handshake, stream.read_exact(&mut ver_nmethods))
+        .await
+        .map_err(|_| ())
+        .and_then(|r| r.map_err(|_| ()))
+        .is_err()
+    {
+        return;
+    }
+    if ver_nmethods[0] != 0x05 {
+        return;
+    }
+    let nmethods = ver_nmethods[1] as usize;
+    let mut methods = vec![0u8; nmethods];
+    if tokio::time::timeout(timeouts.handshake, stream.read_exact(&mut methods))
+        .await
+        .map_err(|_| ())
+        .and_then(|r| r.map_err(|_| ()))
+        .is_err()
+    {
+        return;
+    }
+
+    // Reply: 0x05 0x00 (No authentication)
+    if stream.write_all(&[0x05, 0x00]).await.is_err() {
+        return;
+    }
+
+    // 2. Read SOCKS5 CONNECT request
+    let mut req_head = [0u8; 4];
+    if tokio::time::timeout(timeouts.handshake, stream.read_exact(&mut req_head))
+        .await
+        .map_err(|_| ())
+        .and_then(|r| r.map_err(|_| ()))
+        .is_err()
+    {
+        return;
+    }
+    let cmd = req_head[1];
+    let atyp = req_head[3];
+    if cmd != 0x01 {
+        let _ = stream.write_all(&[0x05, 0x07, 0x00, 0x01, 0, 0, 0, 0, 0, 0]).await;
+        return;
+    }
+
+    let mut target_ip_opt: Option<std::net::IpAddr> = None;
+    let target_port: u16;
+
+    match atyp {
+        0x01 => {
+            let mut ip_buf = [0u8; 4];
+            let mut port_buf = [0u8; 2];
+            if stream.read_exact(&mut ip_buf).await.is_err() || stream.read_exact(&mut port_buf).await.is_err() {
+                return;
+            }
+            target_ip_opt = Some(std::net::IpAddr::V4(std::net::Ipv4Addr::from(ip_buf)));
+            target_port = u16::from_be_bytes(port_buf);
+        }
+        0x03 => {
+            let mut len_buf = [0u8; 1];
+            if stream.read_exact(&mut len_buf).await.is_err() {
+                return;
+            }
+            let mut dom_buf = vec![0u8; len_buf[0] as usize];
+            let mut port_buf = [0u8; 2];
+            if stream.read_exact(&mut dom_buf).await.is_err() || stream.read_exact(&mut port_buf).await.is_err() {
+                return;
+            }
+            target_port = u16::from_be_bytes(port_buf);
+        }
+        0x04 => {
+            let mut ip_buf = [0u8; 16];
+            let mut port_buf = [0u8; 2];
+            if stream.read_exact(&mut ip_buf).await.is_err() || stream.read_exact(&mut port_buf).await.is_err() {
+                return;
+            }
+            target_ip_opt = Some(std::net::IpAddr::V6(std::net::Ipv6Addr::from(ip_buf)));
+            target_port = u16::from_be_bytes(port_buf);
+        }
+        _ => {
+            let _ = stream.write_all(&[0x05, 0x08, 0x00, 0x01, 0, 0, 0, 0, 0, 0]).await;
+            return;
+        }
+    }
+
+    // 3. Reply SOCKS5 Success
+    if stream.write_all(&[0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0]).await.is_err() {
+        return;
+    }
+
+    // 4. Read 64 bytes MTProto init from client
+    let mut init = [0u8; 64];
+    if tokio::time::timeout(timeouts.handshake, stream.read_exact(&mut init))
+        .await
+        .map_err(|_| ())
+        .and_then(|r| r.map_err(|_| ()))
+        .is_err()
+    {
+        return;
+    }
+
+    // 5. Determine DC and is_media
+    let (dc, is_media) = if let Some((extracted_dc, extracted_media)) = dc_from_socks5_init(&init) {
+        (extracted_dc, extracted_media)
+    } else if let Some(ip) = target_ip_opt {
+        dc_from_ip(ip)
+    } else {
+        (2, false)
+    };
+
+    debug!(
+        "[{}] SOCKS5 CONNECT to DC{}{} (dst: {:?}:{})",
+        label,
+        dc,
+        media_tag(is_media),
+        target_ip_opt,
+        target_port
+    );
+
+    // 6. Connect via CF WebSocket
+    let cf_domains = &config.cf_domains;
+    let ws_stream = if let Some((ws, domain)) = pool.cf_get(crate::pool::CfTier::Proxy, dc, is_media).await {
+        debug!("[{}] SOCKS5 DC{}{} → CF proxy pool hit ({})", label, dc, media_tag(is_media), domain);
+        Some(ws)
+    } else {
+        let (ws, _, _) = connect_cf_ws_for_dc_with_outbound_ordered(
+            dc,
+            cf_domains,
+            is_media,
+            config.skip_tls_verify,
+            timeouts.cf_connect,
+            runtime.outbound(),
+            0,
+        )
+        .await;
+        ws
+    };
+
+    let (reader, writer) = stream.into_split();
+
+    if let Some(ws) = ws_stream {
+        info!("[{}] SOCKS5 DC{}{} → bridged via WebSocket", label, dc, media_tag(is_media));
+        bridge_socks5_ws(reader, writer, ws, init, label, dc, is_media).await;
+    } else if let Some(ip) = target_ip_opt {
+        warn!(
+            "[{}] SOCKS5 DC{}{} WS connect failed → falling back to direct TCP to {}:{}",
+            label, dc, media_tag(is_media), ip, target_port
+        );
+        if let Ok(mut target_stream) = TcpStream::connect((ip, target_port)).await {
+            let _ = target_stream.write_all(&init).await;
+            let (mut tr, mut tw) = target_stream.into_split();
+            let mut r = reader;
+            let mut w = writer;
+            let _ = tokio::join!(
+                tokio::io::copy(&mut r, &mut tw),
+                tokio::io::copy(&mut tr, &mut w),
+            );
         }
     }
 }

@@ -134,6 +134,19 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun openSocks5Link() {
+        onUserAction()
+        val link = config.value.expectedSocks5Link
+        val intent = Intent(Intent.ACTION_VIEW, link.toUri()).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            getApplication<Application>().startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            ProxyBridge.reportMessage(getApplication<Application>().getString(R.string.telegram_missing))
+        }
+    }
+
     fun updateAutostart(enabled: Boolean) = repository.updateAutostart(enabled)
     fun updateCfPriority(enabled: Boolean) = repository.updateCfPriority(enabled)
     fun updateCfBalance(enabled: Boolean) = repository.updateCfBalance(enabled)

@@ -707,9 +707,14 @@ pub(crate) async fn connect_cf_ws_for_dc_with_outbound_ordered(
     while let Some(domain) = attempts.next_domain() {
         debug!("CF WS trying DC{}{} → {}", dc, media, domain);
 
+        // Separate TLS SNI from WebSocket Host: use base domain (without kwsN.)
+        // as TLS SNI to prevent DPI filtering on `kws*` and match Cloudflare certs,
+        // while preserving `kwsN.<domain>` as the HTTP Host header for DC routing.
+        let base_domain = domain.split_once('.').map(|(_, b)| b).unwrap_or(&domain);
+
         // Pass the CF domain as the TCP host so that Tokio's DNS resolution
         // returns Cloudflare's anycast IP rather than Telegram's DC IP.
-        match connect_ws_with_outbound(&domain, &domain, skip_tls_verify, timeout, outbound, None)
+        match connect_ws_with_outbound(&domain, &domain, skip_tls_verify, timeout, outbound, Some(base_domain))
             .await
         {
             WsConnectResult::Connected(ws) => {
@@ -761,7 +766,8 @@ pub async fn connect_cf_record_with_outbound(
     timeout: Duration,
     outbound: &OutboundConnector,
 ) -> Option<TgWsStream> {
-    match connect_ws_with_outbound(record, record, skip_tls_verify, timeout, outbound, None).await {
+    let base_domain = record.split_once('.').map(|(_, b)| b).unwrap_or(record);
+    match connect_ws_with_outbound(record, record, skip_tls_verify, timeout, outbound, Some(base_domain)).await {
         WsConnectResult::Connected(ws) => Some(ws),
         _ => None,
     }
