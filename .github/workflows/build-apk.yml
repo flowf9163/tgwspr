@@ -63,12 +63,14 @@ jobs:
 
       - name: Upload Debug APKs
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: tg-ws-proxy-debug-apks
           path: android/app/build/outputs/apk/debug/*.apk
 
       - name: Upload Release APKs
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: tg-ws-proxy-release-apks
           path: android/app/build/outputs/apk/release/*.apk

@@ -395,6 +395,7 @@ jobs:
       # each directory, which is now four instead of one.
       - name: Upload APKs
         uses: actions/upload-artifact@v7
+        continue-on-error: true
         with:
           name: android-apks
           if-no-files-found: error
@@ -616,6 +617,7 @@ jobs:
       - name: Upload the connected test report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
+        continue-on-error: true
         with:
           name: android-test-report-api${{ matrix.api-level }}
           if-no-files-found: warn
@@ -624,6 +626,7 @@ jobs:
       - name: Upload the device logs
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
+        continue-on-error: true
         with:
           name: android-device-logs-api${{ matrix.api-level }}
           if-no-files-found: warn
