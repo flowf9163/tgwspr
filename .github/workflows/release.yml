@@ -342,6 +342,7 @@ jobs:
     # of the assets they had uploaded; `checksums` owns that now, and this runs
     # beside them again.
     openwrt-luci:
+        continue-on-error: true
         needs: create-release
         runs-on: ubuntu-latest
         env:
