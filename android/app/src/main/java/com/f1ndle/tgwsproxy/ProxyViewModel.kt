@@ -38,6 +38,21 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
     private val _showPortDialog = MutableStateFlow(false)
     val showPortDialog: StateFlow<Boolean> = _showPortDialog.asStateFlow()
 
+    private val _showModeDialog = MutableStateFlow(false)
+    val showModeDialog: StateFlow<Boolean> = _showModeDialog.asStateFlow()
+
+    private val _showFaketlsDialog = MutableStateFlow(false)
+    val showFaketlsDialog: StateFlow<Boolean> = _showFaketlsDialog.asStateFlow()
+
+    private val _showSecretDialog = MutableStateFlow(false)
+    val showSecretDialog: StateFlow<Boolean> = _showSecretDialog.asStateFlow()
+
+    private val _showWorkerDialog = MutableStateFlow(false)
+    val showWorkerDialog: StateFlow<Boolean> = _showWorkerDialog.asStateFlow()
+
+    private val _showPoolDialog = MutableStateFlow(false)
+    val showPoolDialog: StateFlow<Boolean> = _showPoolDialog.asStateFlow()
+
     private val _showKeepAliveDialog = MutableStateFlow(false)
     val showKeepAliveDialog: StateFlow<Boolean> = _showKeepAliveDialog.asStateFlow()
 
@@ -148,10 +163,24 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateAutostart(enabled: Boolean) = repository.updateAutostart(enabled)
+    fun updateConnectionMode(mode: String) = repository.updateConnectionMode(mode)
     fun updateCfPriority(enabled: Boolean) = repository.updateCfPriority(enabled)
     fun updateCfBalance(enabled: Boolean) = repository.updateCfBalance(enabled)
+    fun updateTcpFallback(enabled: Boolean) = repository.updateTcpFallback(enabled)
     fun updateDefaultDomains(enabled: Boolean) = repository.updateDefaultDomains(enabled)
     fun updateCustomDomain(domain: String) = repository.updateCustomDomain(domain)
+    fun updateWorkerDomain(domain: String) = repository.updateWorkerDomain(domain)
+    fun updateFaketlsDomain(domain: String) = repository.updateFaketlsDomain(domain)
+    fun updatePoolSize(size: Int) = repository.updatePoolSize(size)
+    fun updateSecret(secret: String) = repository.updateSecret(secret)
+    fun regenerateSecret(): String = repository.regenerateSecret()
+
+    fun copyToClipboard(label: String, text: String) {
+        val clipboard = getApplication<Application>().getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+        val clip = android.content.ClipData.newPlainText(label, text)
+        clipboard?.setPrimaryClip(clip)
+        ProxyBridge.reportMessage(getApplication<Application>().getString(R.string.secret_copied_hint))
+    }
     fun updatePort(port: Int) {
         repository.updatePort(port)
         if (running.value) {
@@ -247,6 +276,26 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setShowDomainDialog(show: Boolean) {
         _showDomainDialog.value = show
+    }
+
+    fun setShowModeDialog(show: Boolean) {
+        _showModeDialog.value = show
+    }
+
+    fun setShowFaketlsDialog(show: Boolean) {
+        _showFaketlsDialog.value = show
+    }
+
+    fun setShowSecretDialog(show: Boolean) {
+        _showSecretDialog.value = show
+    }
+
+    fun setShowWorkerDialog(show: Boolean) {
+        _showWorkerDialog.value = show
+    }
+
+    fun setShowPoolDialog(show: Boolean) {
+        _showPoolDialog.value = show
     }
 
     fun setShowThemeDialog(show: Boolean) {

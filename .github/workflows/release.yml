@@ -587,6 +587,7 @@ jobs:
     # the draft is still there.
     publish-release:
         needs: [upload-assets, openwrt-luci, compress-assets, android, checksums]
+        if: always() && !contains(needs.*.result, 'cancelled') && needs.android.result == 'success'
         runs-on: ubuntu-latest
         steps:
             - name: Publish the draft now that every asset is uploaded

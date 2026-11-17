@@ -10,10 +10,15 @@ import java.security.SecureRandom
 
 data class ProxyConfigData(
     val autostart: Boolean = false,
+    val connectionMode: String = "hybrid",
     val cfPriority: Boolean = true,
     val cfBalance: Boolean = false,
+    val tcpFallback: Boolean = true,
     val defaultDomains: Boolean = true,
     val customDomain: String = "",
+    val workerDomain: String = "",
+    val faketlsDomain: String = "google.com",
+    val poolSize: Int = 1,
     val port: Int = 1443,
     val secret: String = "",
     val quiet: Boolean = true,
@@ -33,16 +38,26 @@ data class ProxyConfigData(
         parts.add("--port")
         parts.add(port.toString())
         parts.add("--pool-size")
-        parts.add("1")
+        parts.add(poolSize.coerceIn(1, 16).toString())
 
         if (secret.isNotBlank()) {
             parts.add("--secret")
             parts.add(secret)
         }
 
+        if (faketlsDomain.isNotBlank()) {
+            parts.add("--listen-faketls-domain")
+            parts.add(faketlsDomain.trim())
+        }
+
         if (customDomain.isNotBlank()) {
             parts.add("--cf-domain")
             parts.add(customDomain.trim())
+        }
+
+        if (workerDomain.isNotBlank()) {
+            parts.add("--cf-worker-domain")
+            parts.add(workerDomain.trim())
         }
 
         if (defaultDomains) {
@@ -65,7 +80,18 @@ data class ProxyConfigData(
     }
 
     val expectedTgLink: String
-        get() = "tg://proxy?server=127.0.0.1&port=$port&secret=$secret"
+        get() {
+            val linkSecret = if (faketlsDomain.isNotBlank()) {
+                val domainHex = faketlsDomain.trim().toByteArray(Charsets.UTF_8).joinToString("") { "%02x".format(it) }
+                val cleanSecret = secret.removePrefix("dd").removePrefix("ee")
+                "ee$cleanSecret$domainHex"
+            } else if (secret.startsWith("dd") || secret.startsWith("ee")) {
+                secret
+            } else {
+                "dd$secret"
+            }
+            return "tg://proxy?server=127.0.0.1&port=$port&secret=$linkSecret"
+        }
 
     val expectedSocks5Link: String
         get() = "tg://socks?server=127.0.0.1&port=$port"
@@ -112,10 +138,15 @@ class ProxySettingsRepository(context: Context) {
 
         return ProxyConfigData(
             autostart = prefs.getBoolean(KEY_AUTOSTART, false),
+            connectionMode = prefs.getString(KEY_CONNECTION_MODE, "hybrid") ?: "hybrid",
             cfPriority = prefs.getBoolean(KEY_CF_PRIORITY, true),
             cfBalance = prefs.getBoolean(KEY_CF_BALANCE, false),
+            tcpFallback = prefs.getBoolean(KEY_TCP_FALLBACK, true),
             defaultDomains = prefs.getBoolean(KEY_DEFAULT_DOMAINS, true),
             customDomain = prefs.getString(KEY_CUSTOM_DOMAIN, "") ?: "",
+            workerDomain = prefs.getString(KEY_WORKER_DOMAIN, "") ?: "",
+            faketlsDomain = prefs.getString(KEY_FAKETLS_DOMAIN, "google.com") ?: "google.com",
+            poolSize = prefs.getInt(KEY_POOL_SIZE, 1),
             port = prefs.getInt(KEY_PORT, 1443),
             secret = secret,
             quiet = prefs.getBoolean(KEY_QUIET, true),
@@ -126,6 +157,43 @@ class ProxySettingsRepository(context: Context) {
             keepAliveDisablePhantom = prefs.getBoolean(KEY_KEEPALIVE_DISABLE_PHANTOM, true),
             keepAliveOomLock = prefs.getBoolean(KEY_KEEPALIVE_OOM_LOCK, true),
         )
+    }
+
+    fun updateConnectionMode(value: String) {
+        prefs.edit { putString(KEY_CONNECTION_MODE, value) }
+        _config.value = _config.value.copy(connectionMode = value)
+    }
+
+    fun updateFaketlsDomain(value: String) {
+        prefs.edit { putString(KEY_FAKETLS_DOMAIN, value) }
+        _config.value = _config.value.copy(faketlsDomain = value)
+    }
+
+    fun updateWorkerDomain(value: String) {
+        prefs.edit { putString(KEY_WORKER_DOMAIN, value) }
+        _config.value = _config.value.copy(workerDomain = value)
+    }
+
+    fun updatePoolSize(value: Int) {
+        val safe = value.coerceIn(1, 16)
+        prefs.edit { putInt(KEY_POOL_SIZE, safe) }
+        _config.value = _config.value.copy(poolSize = safe)
+    }
+
+    fun updateSecret(value: String) {
+        prefs.edit { putString(KEY_SECRET, value) }
+        _config.value = _config.value.copy(secret = value)
+    }
+
+    fun regenerateSecret(): String {
+        val newSecret = generateSecret()
+        updateSecret(newSecret)
+        return newSecret
+    }
+
+    fun updateTcpFallback(value: Boolean) {
+        prefs.edit { putBoolean(KEY_TCP_FALLBACK, value) }
+        _config.value = _config.value.copy(tcpFallback = value)
     }
 
     fun updateKeepAliveEnabled(value: Boolean) {
@@ -196,10 +264,15 @@ class ProxySettingsRepository(context: Context) {
     companion object {
         const val PREFS_NAME = "tg_ws_proxy_settings"
         const val KEY_AUTOSTART = "autostart"
+        const val KEY_CONNECTION_MODE = "connection_mode"
         const val KEY_CF_PRIORITY = "cf_priority"
         const val KEY_CF_BALANCE = "cf_balance"
+        const val KEY_TCP_FALLBACK = "tcp_fallback"
         const val KEY_DEFAULT_DOMAINS = "default_domains"
         const val KEY_CUSTOM_DOMAIN = "custom_domain"
+        const val KEY_WORKER_DOMAIN = "worker_domain"
+        const val KEY_FAKETLS_DOMAIN = "faketls_domain"
+        const val KEY_POOL_SIZE = "pool_size"
         const val KEY_PORT = "port"
         const val KEY_SECRET = "secret"
         const val KEY_QUIET = "quiet"

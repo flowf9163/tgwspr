@@ -12,32 +12,70 @@
     <string name="press_to_stop">Нажми, чтобы остановить</string>
     <string name="apply_in_telegram">Применить в Telegram</string>
 
-    <string name="section_settings">НАСТРОЙКИ</string>
-    <string name="setting_autostart_title">Автозапуск</string>
-    <string name="setting_autostart_desc">Стартовать при загрузке телефона</string>
-    <string name="setting_cf_priority_title">CF приоритет</string>
-    <string name="setting_cf_priority_desc">Cloudflare прокси идёт до прямого WS</string>
-    <string name="setting_cf_balance_title">Балансировка</string>
-    <string name="setting_cf_balance_desc">Распределение между CF доменами</string>
-    <string name="setting_default_domains_title">Домены по умолчанию</string>
-    <string name="setting_default_domains_desc">Автозагрузка рабочих доменов с GitHub</string>
-    <string name="setting_custom_domain_title">Cloudflare домен</string>
-    <string name="setting_custom_domain_desc">Свой домен или по умолчанию</string>
+    <string name="section_connection">ПАРАМЕТРЫ СОЕДИНЕНИЯ</string>
+    <string name="setting_connection_mode_title">Режим работы</string>
+    <string name="setting_connection_mode_desc">Выбор активного протокола прокси</string>
+    <string name="connection_mode_hybrid">Гибридный (MTProto + SOCKS5)</string>
+    <string name="connection_mode_hybrid_desc">Автоопределение входящего протокола (рекомендуется)</string>
+    <string name="connection_mode_mtproto">Только MTProto</string>
+    <string name="connection_mode_mtproto_desc">Классический протокол Telegram с секретом</string>
+    <string name="connection_mode_socks5">Только SOCKS5</string>
+    <string name="connection_mode_socks5_desc">SOCKS5 без секрета с авто-определением DC</string>
+    <string name="connection_mode_dialog_title">Режим работы прокси</string>
+
+    <string name="setting_port_title">Локальный порт</string>
+    <string name="setting_port_dialog_title">Порт прокси</string>
+    <string name="port_dialog_hint">Укажите локальный порт прокси (1–65535):</string>
+    <string name="port_default_chip">1443 (по умолчанию)</string>
+    <string name="port_invalid_error">Введите корректный порт от 1 до 65535</string>
+    <string name="port_changed_restart_hint">Порт изменён. Перезапустите прокси для применения</string>
+
+    <string name="setting_faketls_title">FakeTLS маскировка (SNI)</string>
+    <string name="setting_faketls_desc">Маскировка ee-секрета под HTTPS трафик</string>
+    <string name="faketls_dialog_title">FakeTLS маскировка</string>
+    <string name="faketls_dialog_hint">SNI домен маскировки (например: google.com, yandex.ru):</string>
+
+    <string name="setting_secret_title">Ключ MTProto</string>
+    <string name="setting_secret_desc">Секретный ключ шифрования трафика</string>
+    <string name="secret_dialog_title">Секрет MTProto</string>
+    <string name="secret_copy">Скопировать</string>
+    <string name="secret_regenerate">Сгенерировать новый</string>
+    <string name="secret_copied_hint">Секрет скопирован в буфер обмена</string>
+
+    <string name="setting_autostart_title">Автозапуск службы</string>
+    <string name="setting_autostart_desc">Стартовать сервис при включении устройства</string>
+
+    <string name="section_routing">ПОЛИТИКА МАРШРУТИЗАЦИИ</string>
+    <string name="setting_cf_priority_title">Приоритет Cloudflare</string>
+    <string name="setting_cf_priority_desc">Облачный туннель опрашивается первым</string>
+    <string name="setting_cf_balance_title">Ротация узлов (Round-Robin)</string>
+    <string name="setting_cf_balance_desc">Балансировка запросов по доменам Cloudflare</string>
+    <string name="setting_tcp_fallback_title">Прямой TCP-резерв</string>
+    <string name="setting_tcp_fallback_desc">Резервное прямое соединение с Telegram при сбое WS</string>
+
+    <string name="section_cloudflare">ШЛЮЗ CLOUDFLARE И ВОРКЕРЫ</string>
+    <string name="setting_default_domains_title">Проверенные CDN-домены</string>
+    <string name="setting_default_domains_desc">Автозагрузка актуальных рабочих доменов с GitHub</string>
+    <string name="setting_custom_domain_title">Собственный CF-домен</string>
+    <string name="setting_custom_domain_desc">Пользовательский домен Cloudflare</string>
+    <string name="setting_worker_domain_title">Cloudflare Worker мост</string>
+    <string name="setting_worker_domain_desc">Worker Relay для обхода глубоких блокировок</string>
+    <string name="worker_dialog_title">Cloudflare Worker мост</string>
+    <string name="worker_dialog_hint">Домен воркера (например: my-worker.workers.dev):</string>
+    <string name="setting_pool_size_title">Пул предпрогрева</string>
+    <string name="setting_pool_size_desc">%1$d активных WebSocket-сессий на каждый DC</string>
+    <string name="pool_size_dialog_title">Размер пула предпрогрева</string>
+    <string name="pool_size_dialog_hint">Количество готовых фоновых сессий для мгновенного отклика (1–8):</string>
+
+    <string name="section_system">СИСТЕМА И ИНТЕРФЕЙС</string>
     <string name="setting_logs_title">Журнал работы</string>
-    <string name="setting_logs_desc">Просмотр логов прокси</string>
+    <string name="setting_logs_desc">Просмотр системных логов и событий</string>
     <string name="setting_theme_title">Тема оформления</string>
     <string name="setting_theme_desc">Выбор темы приложения</string>
     <string name="theme_system">Системная</string>
     <string name="theme_dark">Тёмная</string>
     <string name="theme_light">Светлая</string>
     <string name="theme_dialog_title">Тема оформления</string>
-
-    <string name="setting_port_title">Порт подключения</string>
-    <string name="setting_port_dialog_title">Порт прокси</string>
-    <string name="port_dialog_hint">Укажите локальный порт прокси (1–65535):</string>
-    <string name="port_default_chip">1443 (по умолчанию)</string>
-    <string name="port_invalid_error">Введите корректный порт от 1 до 65535</string>
-    <string name="port_changed_restart_hint">Порт изменён. Перезапустите прокси для применения</string>
 
     <string name="section_community">СООБЩЕСТВО</string>
     <string name="setting_updates_title">Обновления</string>

@@ -197,6 +197,11 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
     val showDomainDialog by viewModel.showDomainDialog.collectAsStateWithLifecycle()
     val showThemeDialog by viewModel.showThemeDialog.collectAsStateWithLifecycle()
     val showPortDialog by viewModel.showPortDialog.collectAsStateWithLifecycle()
+    val showModeDialog by viewModel.showModeDialog.collectAsStateWithLifecycle()
+    val showFaketlsDialog by viewModel.showFaketlsDialog.collectAsStateWithLifecycle()
+    val showSecretDialog by viewModel.showSecretDialog.collectAsStateWithLifecycle()
+    val showWorkerDialog by viewModel.showWorkerDialog.collectAsStateWithLifecycle()
+    val showPoolDialog by viewModel.showPoolDialog.collectAsStateWithLifecycle()
     val showKeepAliveDialog by viewModel.showKeepAliveDialog.collectAsStateWithLifecycle()
     val keepAliveStatus by viewModel.keepAliveStatus.collectAsStateWithLifecycle()
     val isApplyingKeepAlive by viewModel.isApplyingKeepAlive.collectAsStateWithLifecycle()
@@ -535,10 +540,78 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
 
             Spacer(Modifier.height(24.dp))
 
-            // Settings Section
+            // 1. Connection Parameters Section
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = stringResource(R.string.section_settings),
+                    text = stringResource(R.string.section_connection),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = colors.accent,
+                        letterSpacing = 1.sp,
+                        fontSize = 12.sp,
+                    ),
+                    modifier = Modifier.padding(bottom = 12.dp, start = 4.dp),
+                )
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = colors.surface),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                    ) {
+                        val modeSubtitle = when (config.connectionMode) {
+                            "socks5" -> stringResource(R.string.connection_mode_socks5)
+                            "mtproto" -> stringResource(R.string.connection_mode_mtproto)
+                            else -> stringResource(R.string.connection_mode_hybrid)
+                        }
+                        SettingClickableItem(
+                            title = stringResource(R.string.setting_connection_mode_title),
+                            subtitle = modeSubtitle,
+                            onClick = { viewModel.setShowModeDialog(true) },
+                        )
+
+                        SettingClickableItem(
+                            title = stringResource(R.string.setting_port_title),
+                            subtitle = if (config.port == 1443) {
+                                "${config.port} (по умолчанию)"
+                            } else {
+                                "${config.port}"
+                            },
+                            onClick = { viewModel.setShowPortDialog(true) },
+                        )
+
+                        SettingClickableItem(
+                            title = stringResource(R.string.setting_faketls_title),
+                            subtitle = if (config.faketlsDomain.isNotBlank()) config.faketlsDomain else "google.com",
+                            onClick = { viewModel.setShowFaketlsDialog(true) },
+                        )
+
+                        SettingClickableItem(
+                            title = stringResource(R.string.setting_secret_title),
+                            subtitle = "${config.secret.take(8)}••••••••",
+                            onClick = { viewModel.setShowSecretDialog(true) },
+                        )
+
+                        SettingSwitchItem(
+                            title = stringResource(R.string.setting_autostart_title),
+                            subtitle = stringResource(R.string.setting_autostart_desc),
+                            checked = config.autostart,
+                            onCheckedChange = viewModel::updateAutostart,
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(24.dp))
+
+            // 2. Routing Policy Section
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = stringResource(R.string.section_routing),
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontWeight = FontWeight.Bold,
                         color = colors.accent,
@@ -559,13 +632,6 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                             .padding(vertical = 6.dp),
                     ) {
                         SettingSwitchItem(
-                            title = stringResource(R.string.setting_autostart_title),
-                            subtitle = stringResource(R.string.setting_autostart_desc),
-                            checked = config.autostart,
-                            onCheckedChange = viewModel::updateAutostart,
-                        )
-
-                        SettingSwitchItem(
                             title = stringResource(R.string.setting_cf_priority_title),
                             subtitle = stringResource(R.string.setting_cf_priority_desc),
                             checked = config.cfPriority,
@@ -580,13 +646,47 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                         )
 
                         SettingSwitchItem(
+                            title = stringResource(R.string.setting_tcp_fallback_title),
+                            subtitle = stringResource(R.string.setting_tcp_fallback_desc),
+                            checked = config.tcpFallback,
+                            onCheckedChange = viewModel::updateTcpFallback,
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(24.dp))
+
+            // 3. Cloudflare Gateway & Workers Section
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = stringResource(R.string.section_cloudflare),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = colors.accent,
+                        letterSpacing = 1.sp,
+                        fontSize = 12.sp,
+                    ),
+                    modifier = Modifier.padding(bottom = 12.dp, start = 4.dp),
+                )
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = colors.surface),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                    ) {
+                        SettingSwitchItem(
                             title = stringResource(R.string.setting_default_domains_title),
                             subtitle = stringResource(R.string.setting_default_domains_desc),
                             checked = config.defaultDomains,
                             onCheckedChange = viewModel::updateDefaultDomains,
                         )
 
-                        // Custom Domain Row
                         SettingClickableItem(
                             title = stringResource(R.string.setting_custom_domain_title),
                             subtitle = if (config.customDomain.isNotBlank()) {
@@ -597,25 +697,56 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                             onClick = { viewModel.setShowDomainDialog(true) },
                         )
 
-                        // Port Selection Row
                         SettingClickableItem(
-                            title = stringResource(R.string.setting_port_title),
-                            subtitle = if (config.port == 1443) {
-                                "${config.port} (по умолчанию)"
+                            title = stringResource(R.string.setting_worker_domain_title),
+                            subtitle = if (config.workerDomain.isNotBlank()) {
+                                config.workerDomain
                             } else {
-                                "${config.port}"
+                                "Не настроен (прямое WS-соединение)"
                             },
-                            onClick = { viewModel.setShowPortDialog(true) },
+                            onClick = { viewModel.setShowWorkerDialog(true) },
                         )
 
-                        // Logs Viewer Row
+                        SettingClickableItem(
+                            title = stringResource(R.string.setting_pool_size_title),
+                            subtitle = stringResource(R.string.setting_pool_size_desc, config.poolSize),
+                            onClick = { viewModel.setShowPoolDialog(true) },
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(24.dp))
+
+            // 4. System & Interface Section
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = stringResource(R.string.section_system),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = colors.accent,
+                        letterSpacing = 1.sp,
+                        fontSize = 12.sp,
+                    ),
+                    modifier = Modifier.padding(bottom = 12.dp, start = 4.dp),
+                )
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = colors.surface),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                    ) {
                         SettingClickableItem(
                             title = stringResource(R.string.setting_logs_title),
                             subtitle = stringResource(R.string.setting_logs_desc),
                             onClick = { viewModel.setShowLogsSheet(true) },
                         )
 
-                        // Theme Selection Row
                         val themeSubtitle = when (config.themeMode) {
                             "light" -> stringResource(R.string.theme_light)
                             "system" -> stringResource(R.string.theme_system)
@@ -627,7 +758,6 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                             onClick = { viewModel.setShowThemeDialog(true) },
                         )
 
-                        // Quick Settings Tile Row
                         SettingClickableItem(
                             title = stringResource(R.string.setting_quick_settings_tile),
                             subtitle = stringResource(R.string.setting_quick_settings_tile_desc),
@@ -984,6 +1114,316 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
             },
             confirmButton = {
                 TextButton(onClick = { viewModel.setShowThemeDialog(false) }) {
+                    Text(stringResource(R.string.cancel), color = colors.textSecondary)
+                }
+            },
+        )
+    }
+
+    // Connection Mode Dialog
+    if (showModeDialog) {
+        val modes = listOf(
+            "hybrid" to (stringResource(R.string.connection_mode_hybrid) to stringResource(R.string.connection_mode_hybrid_desc)),
+            "mtproto" to (stringResource(R.string.connection_mode_mtproto) to stringResource(R.string.connection_mode_mtproto_desc)),
+            "socks5" to (stringResource(R.string.connection_mode_socks5) to stringResource(R.string.connection_mode_socks5_desc)),
+        )
+        AlertDialog(
+            onDismissRequest = { viewModel.setShowModeDialog(false) },
+            containerColor = colors.surface,
+            title = {
+                Text(
+                    text = stringResource(R.string.connection_mode_dialog_title),
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Column {
+                    modes.forEach { (modeKey, info) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    viewModel.updateConnectionMode(modeKey)
+                                    viewModel.setShowModeDialog(false)
+                                }
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = config.connectionMode == modeKey,
+                                onClick = {
+                                    viewModel.updateConnectionMode(modeKey)
+                                    viewModel.setShowModeDialog(false)
+                                },
+                                colors = RadioButtonDefaults.colors(
+                                    selectedColor = colors.accent,
+                                    unselectedColor = colors.switchUncheckedThumb,
+                                ),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = info.first,
+                                    color = colors.textPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 15.sp,
+                                )
+                                Text(
+                                    text = info.second,
+                                    color = colors.textSecondary,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { viewModel.setShowModeDialog(false) }) {
+                    Text(stringResource(R.string.cancel), color = colors.textSecondary)
+                }
+            },
+        )
+    }
+
+    // FakeTLS Domain Dialog
+    if (showFaketlsDialog) {
+        var input by remember { mutableStateOf(config.faketlsDomain) }
+        AlertDialog(
+            onDismissRequest = { viewModel.setShowFaketlsDialog(false) },
+            containerColor = colors.surface,
+            title = {
+                Text(
+                    text = stringResource(R.string.faketls_dialog_title),
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Column {
+                    Text(
+                        text = stringResource(R.string.faketls_dialog_hint),
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        placeholder = { Text("google.com", color = colors.textMuted) },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf("google.com", "yandex.ru", "cloudflare.com").forEach { preset ->
+                            OutlinedButton(
+                                onClick = { input = preset },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp),
+                            ) {
+                                Text(preset.substringBefore("."), fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.updateFaketlsDomain(input.trim())
+                        viewModel.setShowFaketlsDialog(false)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
+                ) {
+                    Text(stringResource(R.string.save), color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.setShowFaketlsDialog(false) }) {
+                    Text(stringResource(R.string.cancel), color = colors.textSecondary)
+                }
+            },
+        )
+    }
+
+    // Secret MTProto Dialog
+    if (showSecretDialog) {
+        AlertDialog(
+            onDismissRequest = { viewModel.setShowSecretDialog(false) },
+            containerColor = colors.surface,
+            title = {
+                Text(
+                    text = stringResource(R.string.secret_dialog_title),
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Column {
+                    Text(
+                        text = stringResource(R.string.setting_secret_desc),
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    SelectionContainer {
+                        Text(
+                            text = config.secret,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontFamily = FontFamily.Monospace,
+                                color = colors.accent,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(colors.background)
+                                .padding(12.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.copyToClipboard("MTProto Secret", config.secret)
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Text(stringResource(R.string.secret_copy), fontSize = 12.sp)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.regenerateSecret()
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Text(stringResource(R.string.secret_regenerate), fontSize = 12.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.setShowSecretDialog(false) },
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
+                ) {
+                    Text(stringResource(R.string.update_ok), color = Color.White)
+                }
+            },
+        )
+    }
+
+    // Worker Domain Dialog
+    if (showWorkerDialog) {
+        var workerInput by remember { mutableStateOf(config.workerDomain) }
+        AlertDialog(
+            onDismissRequest = { viewModel.setShowWorkerDialog(false) },
+            containerColor = colors.surface,
+            title = {
+                Text(
+                    text = stringResource(R.string.worker_dialog_title),
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Column {
+                    Text(
+                        text = stringResource(R.string.worker_dialog_hint),
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = workerInput,
+                        onValueChange = { workerInput = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        placeholder = { Text("worker.example.workers.dev", color = colors.textMuted) },
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.updateWorkerDomain(workerInput.trim())
+                        viewModel.setShowWorkerDialog(false)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
+                ) {
+                    Text(stringResource(R.string.save), color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.setShowWorkerDialog(false) }) {
+                    Text(stringResource(R.string.cancel), color = colors.textSecondary)
+                }
+            },
+        )
+    }
+
+    // Pool Size Dialog
+    if (showPoolDialog) {
+        val poolOptions = listOf(1, 2, 4, 8)
+        AlertDialog(
+            onDismissRequest = { viewModel.setShowPoolDialog(false) },
+            containerColor = colors.surface,
+            title = {
+                Text(
+                    text = stringResource(R.string.pool_size_dialog_title),
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Column {
+                    Text(
+                        text = stringResource(R.string.pool_size_dialog_hint),
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        poolOptions.forEach { count ->
+                            val selected = config.poolSize == count
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.updatePoolSize(count)
+                                    viewModel.setShowPoolDialog(false)
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (selected) colors.accent.copy(alpha = 0.2f) else Color.Transparent,
+                                ),
+                            ) {
+                                Text(
+                                    text = "$count",
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (selected) colors.accent else colors.textPrimary,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { viewModel.setShowPoolDialog(false) }) {
                     Text(stringResource(R.string.cancel), color = colors.textSecondary)
                 }
             },
