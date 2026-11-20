@@ -885,6 +885,7 @@ impl Route<'_> {
             domain,
             skip_tls_verify: self.config.skip_tls_verify,
             connect_timeout: self.timeouts.cf_connect,
+            cf_no_tls: self.config.cf_no_tls,
         }
     }
 
@@ -1038,6 +1039,7 @@ impl Route<'_> {
             self.timeouts.cf_connect,
             self.runtime.outbound(),
             first_domain,
+            self.config.cf_no_tls,
         )
         .await;
 
@@ -2200,6 +2202,7 @@ async fn handle_socks5_stream(
             timeouts.cf_connect,
             runtime.outbound(),
             0,
+            config.cf_no_tls,
         )
         .await;
         ws

@@ -79,6 +79,7 @@ async fn probe_cf_domain(
     skip_tls: bool,
     timeout: Duration,
     outbound: &OutboundConnector,
+    cf_no_tls: bool,
 ) -> ProbeStatus {
     let start = Instant::now();
     let (ws, _record, _all_redirects) = connect_cf_ws_for_dc_with_outbound(
@@ -88,6 +89,7 @@ async fn probe_cf_domain(
         skip_tls,
         timeout,
         outbound,
+        cf_no_tls,
     )
     .await;
     if ws.is_some() {
@@ -295,7 +297,7 @@ pub async fn run_check_with_outbound(config: &Config, outbound: &OutboundConnect
             // Flush so the user sees the label before the potentially slow probe.
             let _ = std::io::Write::flush(&mut std::io::stdout());
 
-            let status = probe_cf_domain(domain, skip_tls, cf_timeout, outbound).await;
+            let status = probe_cf_domain(domain, skip_tls, cf_timeout, outbound, config.cf_no_tls).await;
             println!("[{}]  {}", status.marker(), status.detail());
 
             if !status.is_ok() {

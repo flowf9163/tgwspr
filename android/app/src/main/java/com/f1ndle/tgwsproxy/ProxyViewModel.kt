@@ -75,6 +75,15 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
     private val _floatingQuote = MutableStateFlow<String?>(null)
     val floatingQuote: StateFlow<String?> = _floatingQuote.asStateFlow()
 
+    private val _showPortConflictDialog = MutableStateFlow(false)
+    val showPortConflictDialog: StateFlow<Boolean> = _showPortConflictDialog.asStateFlow()
+
+    private val _conflictingPort = MutableStateFlow(1443)
+    val conflictingPort: StateFlow<Int> = _conflictingPort.asStateFlow()
+
+    private val _suggestedPort = MutableStateFlow(1444)
+    val suggestedPort: StateFlow<Int> = _suggestedPort.asStateFlow()
+
     init {
         ProxyBridge.syncFromNative()
         com.f1ndle.tgwsproxy.keepalive.ShizukuHelper.init {
@@ -103,6 +112,16 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        viewModelScope.launch {
+            ProxyBridge.error.collect { err ->
+                if (err != null && (err.contains("already in use", ignoreCase = true) || err.contains("os error 98", ignoreCase = true) || err.contains("Address already in use", ignoreCase = true))) {
+                    val port = config.value.port
+                    _conflictingPort.value = port
+                    _suggestedPort.value = findNextAvailablePort(port + 1)
+                    _showPortConflictDialog.value = true
+                }
+            }
+        }
     }
 
     fun toggleRunning() {
@@ -110,6 +129,13 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
         if (running.value) {
             stop()
         } else {
+            val currentPort = config.value.port
+            if (!isPortAvailable(currentPort)) {
+                _conflictingPort.value = currentPort
+                _suggestedPort.value = findNextAvailablePort(currentPort + 1)
+                _showPortConflictDialog.value = true
+                return
+            }
             start()
         }
     }
@@ -187,6 +213,18 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
             ProxyBridge.reportMessage(getApplication<Application>().getString(R.string.port_changed_restart_hint))
         }
     }
+    fun dismissPortConflictDialog() {
+        _showPortConflictDialog.value = false
+    }
+
+    fun applyPortConflictResolution(newPort: Int) {
+        _showPortConflictDialog.value = false
+        updatePort(newPort)
+        start()
+    }
+
+    fun updateCfNoTls(noTls: Boolean) = repository.updateCfNoTls(noTls)
+
     fun updateQuiet(quiet: Boolean) = repository.updateQuiet(quiet)
     fun updateThemeMode(mode: String) = repository.updateThemeMode(mode)
 

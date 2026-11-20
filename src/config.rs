@@ -305,6 +305,13 @@ pub struct Config {
     #[arg(long = "cf-balance", env = "TG_CF_BALANCE")]
     pub cf_balance: bool,
 
+    /// Connect to Cloudflare proxy over plain WebSocket (port 80) without TLS.
+    ///
+    /// Bypasses DPI/SNI blocking on mobile operators where TLS ClientHello to
+    /// Cloudflare is dropped. Inner MTProto payload remains encrypted.
+    #[arg(long = "cf-no-tls", alias = "cf-disable-tls", env = "TG_CF_NO_TLS")]
+    pub cf_no_tls: bool,
+
     // ── Timeout / cooldown knobs ─────────────────────────────────────────
     /// WebSocket connection timeout in seconds (normal path).
     #[arg(

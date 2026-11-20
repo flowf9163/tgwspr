@@ -179,11 +179,36 @@ pub async fn connect_ws_with_outbound(
         timeout,
         outbound,
         sni_override,
+        false,
     )
     .await
 }
 
-/// Connect to `ip:443` and perform the WebSocket upgrade to `wss://{domain}{path}`.
+/// Same as [`connect_ws_with_outbound`], but allows disabling TLS (WS on port 80).
+pub async fn connect_cf_ws_with_outbound(
+    ip: &str,
+    domain: &str,
+    skip_tls_verify: bool,
+    timeout: Duration,
+    outbound: &OutboundConnector,
+    sni_override: Option<&str>,
+    no_tls: bool,
+) -> WsConnectResult {
+    connect_ws_with_path(
+        ip,
+        domain,
+        "/apiws",
+        true,
+        skip_tls_verify,
+        timeout,
+        outbound,
+        sni_override,
+        no_tls,
+    )
+    .await
+}
+
+/// Connect to `ip:443` (or `ip:80` when `no_tls` is true) and perform the WebSocket upgrade.
 ///
 /// Normally the TLS SNI is `domain` (matching the `Host` header). When
 /// `sni_override` is set, the TLS handshake instead presents that unrelated
@@ -193,6 +218,10 @@ pub async fn connect_ws_with_outbound(
 /// Because the server's real certificate can never match a fronted SNI,
 /// certificate verification is unconditionally skipped in that case,
 /// regardless of `skip_tls_verify`.
+///
+/// When `no_tls` is true, connection is made to port 80 using plain HTTP WebSocket
+/// (`ws://`). Cloudflare accepts this, bypassing DPI/TLS filtering on mobile operators,
+/// while inner MTProto payload is already end-to-end encrypted.
 #[allow(clippy::too_many_arguments)]
 async fn connect_ws_with_path(
     ip: &str,
@@ -203,9 +232,11 @@ async fn connect_ws_with_path(
     timeout: Duration,
     outbound: &OutboundConnector,
     sni_override: Option<&str>,
+    no_tls: bool,
 ) -> WsConnectResult {
+    let port = if no_tls { 80 } else { 443 };
     // ── TCP connection to the configured IP ──────────────────────────────
-    let tcp = match outbound.connect(ip, 443, timeout).await {
+    let tcp = match outbound.connect(ip, port, timeout).await {
         Ok(s) => s,
         Err(e) if e.timed_out => return WsConnectResult::ConnectTimedOut(e.reason),
         Err(e) => return WsConnectResult::Failed(e.reason),
@@ -215,7 +246,8 @@ async fn connect_ws_with_path(
     let _ = tcp.set_nodelay(true);
 
     // ── Build WebSocket request with Telegram-required headers ───────────
-    let url = format!("wss://{}{}", domain, path);
+    let scheme = if no_tls { "ws" } else { "wss" };
+    let url = format!("{}://{}{}", scheme, domain, path);
     let mut request = match url.into_client_request() {
         Ok(r) => r,
         Err(e) => return WsConnectResult::Failed(format!("bad URL: {}", e)),
@@ -240,12 +272,21 @@ async fn connect_ws_with_path(
         );
     }
 
-    // ── TLS handshake + WebSocket upgrade ─────────────────────────────────
-    let result = tokio::time::timeout(
-        timeout,
-        tls_handshake_and_upgrade(tcp, request, skip_tls_verify, sni_override),
-    )
-    .await;
+    // ── Handshake (Plain WS or TLS + WS) ──────────────────────────────────
+    let handshake = async {
+        if no_tls {
+            client_async_with_config(
+                request,
+                MaybeTlsStream::Plain(tcp),
+                Some(ws_config()),
+            )
+            .await
+        } else {
+            tls_handshake_and_upgrade(tcp, request, skip_tls_verify, sni_override).await
+        }
+    };
+
+    let result = tokio::time::timeout(timeout, handshake).await;
 
     match result {
         Ok(Ok((ws, response))) => {
@@ -665,12 +706,13 @@ pub async fn connect_cf_ws_for_dc(
         skip_tls_verify,
         timeout,
         &OutboundConnector::direct(),
+        false,
     )
     .await
 }
 
 /// Same as [`connect_cf_ws_for_dc`], but routes each TCP connection through the
-/// supplied outbound connector.
+/// supplied outbound connector and supports `cf_no_tls`.
 pub async fn connect_cf_ws_for_dc_with_outbound(
     dc: u32,
     cf_domains: &[String],
@@ -678,6 +720,7 @@ pub async fn connect_cf_ws_for_dc_with_outbound(
     skip_tls_verify: bool,
     timeout: Duration,
     outbound: &OutboundConnector,
+    cf_no_tls: bool,
 ) -> (Option<TgWsStream>, Option<String>, bool) {
     connect_cf_ws_for_dc_with_outbound_ordered(
         dc,
@@ -687,6 +730,7 @@ pub async fn connect_cf_ws_for_dc_with_outbound(
         timeout,
         outbound,
         0,
+        cf_no_tls,
     )
     .await
 }
@@ -699,13 +743,14 @@ pub(crate) async fn connect_cf_ws_for_dc_with_outbound_ordered(
     timeout: Duration,
     outbound: &OutboundConnector,
     first_domain: usize,
+    cf_no_tls: bool,
 ) -> (Option<TgWsStream>, Option<String>, bool) {
     let media = media_tag(is_media);
     let mut all_redirects = true;
     let mut attempts = CfAttempts::with_offset(dc, cf_domains, is_media, first_domain);
 
     while let Some(domain) = attempts.next_domain() {
-        debug!("CF WS trying DC{}{} → {}", dc, media, domain);
+        debug!("CF WS trying DC{}{} → {} (no_tls={})", dc, media, domain, cf_no_tls);
 
         // Separate TLS SNI from WebSocket Host: use base domain (without kwsN.)
         // as TLS SNI to prevent DPI filtering on `kws*` and match Cloudflare certs,
@@ -714,8 +759,16 @@ pub(crate) async fn connect_cf_ws_for_dc_with_outbound_ordered(
 
         // Pass the CF domain as the TCP host so that Tokio's DNS resolution
         // returns Cloudflare's anycast IP rather than Telegram's DC IP.
-        match connect_ws_with_outbound(&domain, &domain, skip_tls_verify, timeout, outbound, Some(base_domain))
-            .await
+        match connect_cf_ws_with_outbound(
+            &domain,
+            &domain,
+            skip_tls_verify,
+            timeout,
+            outbound,
+            Some(base_domain),
+            cf_no_tls,
+        )
+        .await
         {
             WsConnectResult::Connected(ws) => {
                 return (Some(ws), Some(domain), false);
@@ -765,9 +818,20 @@ pub async fn connect_cf_record_with_outbound(
     skip_tls_verify: bool,
     timeout: Duration,
     outbound: &OutboundConnector,
+    cf_no_tls: bool,
 ) -> Option<TgWsStream> {
     let base_domain = record.split_once('.').map(|(_, b)| b).unwrap_or(record);
-    match connect_ws_with_outbound(record, record, skip_tls_verify, timeout, outbound, Some(base_domain)).await {
+    match connect_cf_ws_with_outbound(
+        record,
+        record,
+        skip_tls_verify,
+        timeout,
+        outbound,
+        Some(base_domain),
+        cf_no_tls,
+    )
+    .await
+    {
         WsConnectResult::Connected(ws) => Some(ws),
         _ => None,
     }
@@ -826,6 +890,7 @@ pub async fn connect_cf_worker_ws_for_dc_with_outbound(
         timeout,
         outbound,
         None,
+        false,
     )
     .await
     {

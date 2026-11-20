@@ -107,6 +107,7 @@ fn worker_target(domain: &str) -> CfTarget {
         domain: domain.to_string(),
         skip_tls_verify: false,
         connect_timeout: Duration::from_secs(2),
+        cf_no_tls: false,
     }
 }
 

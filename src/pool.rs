@@ -84,6 +84,7 @@ struct CfEntry {
     dst: String,
     skip_tls_verify: bool,
     connect_timeout: Duration,
+    cf_no_tls: bool,
 }
 
 /// Everything a background Cloudflare refill needs to reopen one connection.
@@ -98,6 +99,7 @@ pub struct CfTarget {
     pub domain: String,
     pub skip_tls_verify: bool,
     pub connect_timeout: Duration,
+    pub cf_no_tls: bool,
 }
 
 impl CfTarget {
@@ -280,6 +282,7 @@ impl WsPool {
                 domain: entry.domain.clone(),
                 skip_tls_verify: entry.skip_tls_verify,
                 connect_timeout: entry.connect_timeout,
+                cf_no_tls: entry.cf_no_tls,
             });
 
             return Some((entry.ws, entry.domain));
@@ -480,6 +483,7 @@ impl WsPool {
                 dst: target.dst,
                 skip_tls_verify: target.skip_tls_verify,
                 connect_timeout: target.connect_timeout,
+                cf_no_tls: target.cf_no_tls,
             });
         }
     }
@@ -510,6 +514,7 @@ impl WsPool {
                     target.skip_tls_verify,
                     target.connect_timeout,
                     self.runtime.outbound(),
+                    target.cf_no_tls,
                 )
                 .await
             }

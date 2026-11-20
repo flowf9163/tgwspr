@@ -11,6 +11,7 @@ import java.security.SecureRandom
 data class ProxyConfigData(
     val autostart: Boolean = false,
     val connectionMode: String = "hybrid",
+    val cfNoTls: Boolean = true,
     val cfPriority: Boolean = true,
     val cfBalance: Boolean = false,
     val tcpFallback: Boolean = true,
@@ -64,6 +65,10 @@ data class ProxyConfigData(
             parts.add("--default-domains")
         }
 
+        if (cfNoTls) {
+            parts.add("--cf-no-tls")
+        }
+
         if (cfPriority) {
             parts.add("--cf-priority")
         }
@@ -95,6 +100,33 @@ data class ProxyConfigData(
 
     val expectedSocks5Link: String
         get() = "tg://socks?server=127.0.0.1&port=$port"
+}
+
+fun isPortAvailable(port: Int): Boolean {
+    if (port <= 0 || port > 65535) return false
+    return try {
+        java.net.ServerSocket().use { s ->
+            s.reuseAddress = false
+            s.bind(java.net.InetSocketAddress("127.0.0.1", port))
+            true
+        }
+    } catch (_: Throwable) {
+        false
+    }
+}
+
+fun findNextAvailablePort(startPort: Int): Int {
+    for (candidate in startPort..65535) {
+        if (candidate != startPort && isPortAvailable(candidate)) {
+            return candidate
+        }
+    }
+    for (candidate in 1443..65535) {
+        if (candidate != startPort && isPortAvailable(candidate)) {
+            return candidate
+        }
+    }
+    return 1444
 }
 
 class ProxySettingsRepository(context: Context) {
@@ -139,6 +171,7 @@ class ProxySettingsRepository(context: Context) {
         return ProxyConfigData(
             autostart = prefs.getBoolean(KEY_AUTOSTART, false),
             connectionMode = prefs.getString(KEY_CONNECTION_MODE, "hybrid") ?: "hybrid",
+            cfNoTls = prefs.getBoolean(KEY_CF_NO_TLS, true),
             cfPriority = prefs.getBoolean(KEY_CF_PRIORITY, true),
             cfBalance = prefs.getBoolean(KEY_CF_BALANCE, false),
             tcpFallback = prefs.getBoolean(KEY_TCP_FALLBACK, true),
@@ -226,6 +259,11 @@ class ProxySettingsRepository(context: Context) {
         _config.value = _config.value.copy(autostart = value)
     }
 
+    fun updateCfNoTls(value: Boolean) {
+        prefs.edit { putBoolean(KEY_CF_NO_TLS, value) }
+        _config.value = _config.value.copy(cfNoTls = value)
+    }
+
     fun updateCfPriority(value: Boolean) {
         prefs.edit { putBoolean(KEY_CF_PRIORITY, value) }
         _config.value = _config.value.copy(cfPriority = value)
@@ -265,6 +303,7 @@ class ProxySettingsRepository(context: Context) {
         const val PREFS_NAME = "tg_ws_proxy_settings"
         const val KEY_AUTOSTART = "autostart"
         const val KEY_CONNECTION_MODE = "connection_mode"
+        const val KEY_CF_NO_TLS = "cf_no_tls"
         const val KEY_CF_PRIORITY = "cf_priority"
         const val KEY_CF_BALANCE = "cf_balance"
         const val KEY_TCP_FALLBACK = "tcp_fallback"

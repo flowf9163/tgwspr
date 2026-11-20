@@ -63,6 +63,7 @@ class ProxyService : Service() {
                     ProxyBridge.setRunning(true)
                     goForeground(getString(R.string.status_running))
                 } else {
+                    stopNative()
                     val args = intent.getStringExtra(EXTRA_ARGS) ?: ProxySettingsRepository.getSavedArgs(this)
                     startProxy(args)
                 }

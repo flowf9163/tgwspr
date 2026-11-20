@@ -166,4 +166,13 @@
     <string name="news_close">Закрыть</string>
     <string name="news_empty">Пока нет записей</string>
     <string name="news_refresh">Обновить</string>
+
+    <!-- Cloudflare без TLS -->
+    <string name="setting_cf_no_tls_title">CF Proxy без TLS (WS/80)</string>
+    <string name="setting_cf_no_tls_desc">По умолчанию включено. Обход блокировок через WebSocket на порт 80 без внешнего TLS (как в v1.11.10). Шифрование MTProto полностью сохраняется.</string>
+
+    <!-- Диалог при занятом порте -->
+    <string name="port_conflict_title">Порт занят</string>
+    <string name="port_conflict_desc">Локальный порт %1$d уже занят другим приложением или процессом. Переключить на свободный порт %2$d?</string>
+    <string name="port_conflict_use_suggested">Использовать порт %1$d</string>
 </resources>

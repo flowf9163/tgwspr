@@ -203,6 +203,9 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
     val showWorkerDialog by viewModel.showWorkerDialog.collectAsStateWithLifecycle()
     val showPoolDialog by viewModel.showPoolDialog.collectAsStateWithLifecycle()
     val showKeepAliveDialog by viewModel.showKeepAliveDialog.collectAsStateWithLifecycle()
+    val showPortConflictDialog by viewModel.showPortConflictDialog.collectAsStateWithLifecycle()
+    val conflictingPort by viewModel.conflictingPort.collectAsStateWithLifecycle()
+    val suggestedPort by viewModel.suggestedPort.collectAsStateWithLifecycle()
     val keepAliveStatus by viewModel.keepAliveStatus.collectAsStateWithLifecycle()
     val isApplyingKeepAlive by viewModel.isApplyingKeepAlive.collectAsStateWithLifecycle()
     val floatingQuote by viewModel.floatingQuote.collectAsStateWithLifecycle()
@@ -681,6 +684,13 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                             .padding(vertical = 6.dp),
                     ) {
                         SettingSwitchItem(
+                            title = stringResource(R.string.setting_cf_no_tls_title),
+                            subtitle = stringResource(R.string.setting_cf_no_tls_desc),
+                            checked = config.cfNoTls,
+                            onCheckedChange = viewModel::updateCfNoTls,
+                        )
+
+                        SettingSwitchItem(
                             title = stringResource(R.string.setting_default_domains_title),
                             subtitle = stringResource(R.string.setting_default_domains_desc),
                             checked = config.defaultDomains,
@@ -1058,6 +1068,53 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                     Text(stringResource(R.string.cancel), color = colors.textSecondary)
                 }
             },
+        )
+    }
+
+    // Port Conflict Dialog
+    if (showPortConflictDialog) {
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissPortConflictDialog() },
+            containerColor = colors.surface,
+            title = {
+                Text(
+                    text = stringResource(R.string.port_conflict_title),
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(
+                        R.string.port_conflict_desc,
+                        conflictingPort,
+                        suggestedPort
+                    ),
+                    color = colors.textSecondary,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.applyPortConflictResolution(suggestedPort) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.accent,
+                        contentColor = colors.background,
+                    )
+                ) {
+                    Text(
+                        text = stringResource(R.string.port_conflict_use_suggested, suggestedPort),
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { viewModel.dismissPortConflictDialog() }
+                ) {
+                    Text(stringResource(R.string.cancel), color = colors.textSecondary)
+                }
+            }
         )
     }
 
