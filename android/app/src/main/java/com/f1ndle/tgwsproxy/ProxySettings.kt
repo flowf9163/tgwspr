@@ -106,7 +106,7 @@ fun isPortAvailable(port: Int): Boolean {
     if (port <= 0 || port > 65535) return false
     return try {
         java.net.ServerSocket().use { s ->
-            s.reuseAddress = false
+            s.reuseAddress = true
             s.bind(java.net.InetSocketAddress("127.0.0.1", port))
             true
         }

@@ -235,15 +235,22 @@ fn start_proxy(args: &str) -> Result<(), String> {
         state.stopping = false;
     }
     if state.thread.is_some() {
-        // Refusing is the only thing that keeps exactly one worker alive at a
-        // time, which is what makes `emit_listening`/`emit_stopped`/`emit_error`
-        // unambiguous about which run they describe.  The wind-down window is
-        // normally sub-millisecond, so this reads as "retry", not as a dead end.
-        return Err(if state.stopping {
-            "proxy is still stopping, try again in a moment".into()
+        // If the worker is currently shutting down, wait for it to cleanly finish
+        // so rapid stop-then-start transitions succeed without error.
+        if state.stopping {
+            let prev_thread = state.thread.take();
+            drop(state);
+            if let Some(t) = prev_thread {
+                let _ = t.join();
+            }
+            state = STATE
+                .lock()
+                .map_err(|_| "proxy state lock poisoned".to_string())?;
+            state.stopping = false;
+            state.thread = None;
         } else {
-            "proxy is already running".into()
-        });
+            return Err("proxy is already running".into());
+        }
     }
 
     let config = Config::try_from_cli_line(args)?;

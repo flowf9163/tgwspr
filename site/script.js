@@ -1,7 +1,7 @@
 const API_URL = "https://ota.f1ndle.biz/api/app.json";
 const HISTORY_URL = "https://ota.f1ndle.biz/api/history.json";
 const LATEST_BASE = "https://ota.f1ndle.biz/latest";
-const FALLBACK_VERSION = "3.9.2";
+const FALLBACK_VERSION = "3.9.3";
 
 const ABI_NAMES = {
   "arm64-v8a": "ARM64",

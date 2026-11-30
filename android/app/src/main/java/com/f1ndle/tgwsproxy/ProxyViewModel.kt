@@ -129,13 +129,6 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
         if (running.value) {
             stop()
         } else {
-            val currentPort = config.value.port
-            if (!isPortAvailable(currentPort)) {
-                _conflictingPort.value = currentPort
-                _suggestedPort.value = findNextAvailablePort(currentPort + 1)
-                _showPortConflictDialog.value = true
-                return
-            }
             start()
         }
     }

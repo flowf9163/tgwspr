@@ -149,9 +149,26 @@ pub async fn run_with_listen(
         .parse()
         .map_err(|_| RunError::InvalidListenAddress(format!("{bind_host}:{}", config.port)))?;
 
-    let listener = TcpListener::bind(addr)
-        .await
-        .map_err(|source| RunError::Bind { addr, source })?;
+    // On rapid restart, the OS socket may take a brief moment to be completely released.
+    // Retry binding up to 10 times with 100ms interval (1.0s total) before failing.
+    let mut listener = None;
+    let mut last_err = None;
+    for _ in 0..10 {
+        match TcpListener::bind(addr).await {
+            Ok(l) => {
+                listener = Some(l);
+                break;
+            }
+            Err(e) => {
+                last_err = Some(e);
+                tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+            }
+        }
+    }
+    let listener = listener.ok_or_else(|| RunError::Bind {
+        addr,
+        source: last_err.unwrap(),
+    })?;
     let bound_addr = listener.local_addr().unwrap_or(addr);
     let listen_port = bound_addr.port();
 
