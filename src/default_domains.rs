@@ -89,6 +89,42 @@ pub async fn fetch_default_domains() -> Vec<String> {
     fetch_default_domains_with_outbound(&outbound).await
 }
 
+/// Fetch a plain-text Cloudflare domain list (one domain per line, `#` comments
+/// ignored) from a custom HTTPS URL such as `https://ota.f1ndle.biz/api/domains.txt`.
+pub async fn fetch_remote_domains_with_outbound(
+    url_str: &str,
+    outbound: &OutboundConnector,
+) -> Vec<String> {
+    let Ok(parsed) = url::Url::parse(url_str.trim()) else {
+        warn!("Invalid --domains-url '{url_str}'");
+        return Vec::new();
+    };
+    if parsed.scheme() != "https" {
+        warn!("--domains-url must use https://, got '{url_str}'");
+        return Vec::new();
+    }
+    let Some(host) = parsed.host_str() else {
+        return Vec::new();
+    };
+    let path = match parsed.query() {
+        Some(q) => format!("{}?{}", parsed.path(), q),
+        None => parsed.path().to_string(),
+    };
+    match https_get(host, &path, outbound).await {
+        Ok(body) => body
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(|l| l.to_ascii_lowercase())
+            .filter(|l| l.contains('.') && !l.chars().any(char::is_whitespace))
+            .collect(),
+        Err(e) => {
+            warn!("Failed to fetch remote domain list from {url_str} ({e})");
+            Vec::new()
+        }
+    }
+}
+
 /// Fetch the default CF-proxy domain list through the supplied outbound
 /// connector, deobfuscate it, and return the decoded domains. Falls back to
 /// the embedded list on any error.

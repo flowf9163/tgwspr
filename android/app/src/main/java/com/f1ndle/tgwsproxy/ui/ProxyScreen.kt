@@ -194,6 +194,7 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
     val running by viewModel.running.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val stats by viewModel.stats.collectAsStateWithLifecycle()
+    val speedHistory by viewModel.speedHistory.collectAsStateWithLifecycle()
     val showLogsSheet by viewModel.showLogsSheet.collectAsStateWithLifecycle()
     val showDomainDialog by viewModel.showDomainDialog.collectAsStateWithLifecycle()
     val showThemeDialog by viewModel.showThemeDialog.collectAsStateWithLifecycle()
@@ -212,6 +213,15 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
     val showFrontingDialog by viewModel.showFrontingDialog.collectAsStateWithLifecycle()
     val showUpstreamMtprotoDialog by viewModel.showUpstreamMtprotoDialog.collectAsStateWithLifecycle()
     val showOutboundProxyDialog by viewModel.showOutboundProxyDialog.collectAsStateWithLifecycle()
+    val showDohDialog by viewModel.showDohDialog.collectAsStateWithLifecycle()
+    val showCfIpDialog by viewModel.showCfIpDialog.collectAsStateWithLifecycle()
+    val showConfigShareDialog by viewModel.showConfigShareDialog.collectAsStateWithLifecycle()
+    val pendingImportConfig by viewModel.pendingImportConfig.collectAsStateWithLifecycle()
+    val showResetDefaultsDialog by viewModel.showResetDefaultsDialog.collectAsStateWithLifecycle()
+    val showBatteryGuideDialog by viewModel.showBatteryGuideDialog.collectAsStateWithLifecycle()
+    val isBatteryUnrestricted by viewModel.isBatteryUnrestricted.collectAsStateWithLifecycle()
+    val telegramClientPickerLink by viewModel.telegramClientPickerLink.collectAsStateWithLifecycle()
+    val installedTelegramClients by viewModel.installedTelegramClients.collectAsStateWithLifecycle()
     val showPortConflictDialog by viewModel.showPortConflictDialog.collectAsStateWithLifecycle()
     val conflictingPort by viewModel.conflictingPort.collectAsStateWithLifecycle()
     val suggestedPort by viewModel.suggestedPort.collectAsStateWithLifecycle()
@@ -448,8 +458,10 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                             Spacer(Modifier.height(10.dp))
                             LiveTelemetryBlock(
                                 stats = stats,
+                                speedHistory = speedHistory,
                                 lanSharing = config.lanSharing,
                                 onReconnect = viewModel::reconnect,
+                                onResetCounters = viewModel::resetTrafficCounters,
                                 onOpenDiagnostics = viewModel::openDiagnosticsAndRun,
                                 onOpenLanQr = viewModel::openLanQrDialog,
                             )
@@ -647,6 +659,13 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                         )
 
                         SettingSwitchItem(
+                            title = stringResource(R.string.setting_auto_open_tg_title),
+                            subtitle = stringResource(R.string.setting_auto_open_tg_desc),
+                            checked = config.autoOpenTelegram,
+                            onCheckedChange = viewModel::updateAutoOpenTelegram,
+                        )
+
+                        SettingSwitchItem(
                             title = stringResource(R.string.setting_lan_sharing_title),
                             subtitle = stringResource(R.string.setting_lan_sharing_desc),
                             checked = config.lanSharing,
@@ -715,6 +734,13 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                             subtitle = stringResource(R.string.setting_auto_reconnect_desc),
                             checked = config.autoReconnect,
                             onCheckedChange = viewModel::updateAutoReconnect,
+                        )
+
+                        SettingSwitchItem(
+                            title = stringResource(R.string.setting_auto_switch_preset_title),
+                            subtitle = stringResource(R.string.setting_auto_switch_preset_desc),
+                            checked = config.autoSwitchPreset,
+                            onCheckedChange = viewModel::updateAutoSwitchPreset,
                         )
                     }
                 }
@@ -819,6 +845,30 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                             .fillMaxWidth()
                             .padding(vertical = 6.dp),
                     ) {
+                        val dohSubtitle = when (config.dohMode.lowercase()) {
+                            "", "off" -> stringResource(R.string.setting_doh_off)
+                            "cloudflare" -> "Cloudflare DoH (1.1.1.1)"
+                            "google" -> "Google DoH (8.8.8.8)"
+                            "quad9" -> "Quad9 DoH (9.9.9.9)"
+                            "adguard" -> "AdGuard DoH (94.140.14.14)"
+                            else -> config.dohMode
+                        }
+                        SettingClickableItem(
+                            title = stringResource(R.string.setting_doh_title),
+                            subtitle = dohSubtitle,
+                            onClick = { viewModel.setShowDohDialog(true) },
+                        )
+
+                        SettingClickableItem(
+                            title = stringResource(R.string.setting_cf_ip_title),
+                            subtitle = if (config.cfIp.isNotBlank()) {
+                                config.cfIp
+                            } else {
+                                stringResource(R.string.setting_cf_ip_desc_empty)
+                            },
+                            onClick = { viewModel.setShowCfIpDialog(true) },
+                        )
+
                         SettingClickableItem(
                             title = stringResource(R.string.setting_fronting_title),
                             subtitle = if (config.frontingDomain.isNotBlank()) {
@@ -899,6 +949,28 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                             title = stringResource(R.string.setting_quick_settings_tile),
                             subtitle = stringResource(R.string.setting_quick_settings_tile_desc),
                             onClick = viewModel::requestAddQuickSettingsTile,
+                        )
+
+                        SettingClickableItem(
+                            title = stringResource(R.string.setting_battery_title),
+                            subtitle = if (isBatteryUnrestricted) {
+                                stringResource(R.string.setting_battery_ok)
+                            } else {
+                                stringResource(R.string.setting_battery_restricted)
+                            },
+                            onClick = { viewModel.setShowBatteryGuideDialog(true) },
+                        )
+
+                        SettingClickableItem(
+                            title = stringResource(R.string.setting_config_share_title),
+                            subtitle = stringResource(R.string.setting_config_share_desc),
+                            onClick = { viewModel.setShowConfigShareDialog(true) },
+                        )
+
+                        SettingClickableItem(
+                            title = stringResource(R.string.setting_reset_defaults_title),
+                            subtitle = stringResource(R.string.setting_reset_defaults_desc),
+                            onClick = { viewModel.setShowResetDefaultsDialog(true) },
                         )
                     }
                 }
@@ -2048,7 +2120,68 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
             results = probeResults,
             onRetry = viewModel::runDiagnostics,
             onSelectDomain = viewModel::selectDomainFromDiagnostics,
+            onAutoSelectBest = viewModel::autoSelectFastestDomain,
             onDismiss = { viewModel.setShowDiagnosticsDialog(false) },
+        )
+    }
+
+    if (showDohDialog) {
+        DohDialog(
+            currentMode = config.dohMode,
+            onSave = viewModel::updateDohMode,
+            onDismiss = { viewModel.setShowDohDialog(false) },
+        )
+    }
+
+    if (showCfIpDialog) {
+        CfIpDialog(
+            currentValue = config.cfIp,
+            onSave = viewModel::updateCfIp,
+            onDismiss = { viewModel.setShowCfIpDialog(false) },
+        )
+    }
+
+    if (showConfigShareDialog) {
+        ConfigShareImportDialog(
+            config = config,
+            onCopyLink = viewModel::copyConfigShareLink,
+            onShareLink = viewModel::shareConfigLink,
+            onCopyJson = viewModel::copyConfigJson,
+            onTryImport = viewModel::tryImportManualConfig,
+            onDismiss = { viewModel.setShowConfigShareDialog(false) },
+        )
+    }
+
+    pendingImportConfig?.let { imported ->
+        ConfirmImportDialog(
+            imported = imported,
+            onConfirm = viewModel::confirmImportConfig,
+            onDismiss = viewModel::dismissPendingImport,
+        )
+    }
+
+    if (telegramClientPickerLink != null && installedTelegramClients.isNotEmpty()) {
+        TelegramClientPickerDialog(
+            clients = installedTelegramClients,
+            onSelectClient = viewModel::openLinkInClient,
+            onCopyLink = viewModel::copyPickerLink,
+            onDismiss = viewModel::dismissTelegramClientPicker,
+        )
+    }
+
+    if (showBatteryGuideDialog) {
+        BatteryGuideDialog(
+            isUnrestricted = isBatteryUnrestricted,
+            onRequestIgnore = viewModel::requestBatteryUnrestricted,
+            onOpenAppSettings = viewModel::openAppBatteryDetails,
+            onDismiss = { viewModel.setShowBatteryGuideDialog(false) },
+        )
+    }
+
+    if (showResetDefaultsDialog) {
+        ResetDefaultsDialog(
+            onConfirm = viewModel::confirmResetDefaults,
+            onDismiss = { viewModel.setShowResetDefaultsDialog(false) },
         )
     }
 

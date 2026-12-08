@@ -61,6 +61,7 @@ class ProxyService : Service() {
         scope.launch {
             ProxyBridge.running.collect { isRunning ->
                 ProxyTileService.requestUpdate(this@ProxyService)
+                ProxyWidgetProvider.requestUpdate(this@ProxyService)
                 if (proxyStarted && !isRunning) {
                     proxyStarted = false
                     stopStatsPoller()
@@ -122,6 +123,7 @@ class ProxyService : Service() {
         scope.cancel()
         stopNative()
         ProxyTileService.requestUpdate(this)
+        ProxyWidgetProvider.requestUpdate(this)
         super.onDestroy()
     }
 
@@ -232,6 +234,7 @@ class ProxyService : Service() {
                         val stats = ProxyBridge.stats.value
                         val summary = buildNotificationSummary(stats)
                         updateNotificationText(summary)
+                        ProxyWidgetProvider.requestUpdate(this@ProxyService)
                     }
                 }
                 delay(STATS_POLL_INTERVAL_MS)
@@ -314,14 +317,42 @@ class ProxyService : Service() {
         if (prevHandle == null) return
         if (prevHandle == handle && prevTransport == transportSig) return
 
-        if (!ProxySettingsRepository.isAutoReconnectEnabled(this)) return
+        val autoSwitch = ProxySettingsRepository.isAutoSwitchPresetEnabled(this)
+        val autoReconnect = ProxySettingsRepository.isAutoReconnectEnabled(this)
+        if (!autoSwitch && !autoReconnect) return
         if (!proxyStarted || !NativeProxy.nativeIsRunning()) return
 
+        val isWifiNow = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val isCellularNow = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true && !isWifiNow
         val transportLabel = describeTransport(caps)
+
         pendingReconnectJob?.cancel()
         pendingReconnectJob = scope.launch {
             delay(NETWORK_SWITCH_DEBOUNCE_MS)
-            if (proxyStarted && NativeProxy.nativeIsRunning()) {
+            if (!proxyStarted || !NativeProxy.nativeIsRunning()) return@launch
+
+            if (autoSwitch && (isWifiNow || isCellularNow)) {
+                val targetPreset = if (isWifiNow) ProxyPreset.WIFI else ProxyPreset.MOBILE
+                val repo = ProxySettingsRepository(this@ProxyService)
+                if (repo.config.value.activePreset != targetPreset) {
+                    repo.applyPreset(targetPreset)
+                    ProxyBridge.notifyConfigChanged()
+                    val newArgs = repo.config.value.buildCliArgs()
+                    val presetName = if (isWifiNow) getString(R.string.preset_wifi_title) else getString(R.string.preset_mobile_title)
+                    ProxyBridge.onLog("[network] Автосмена профиля ($transportLabel) → $presetName")
+                    updateNotificationText(getString(R.string.status_reconnecting))
+                    // Suppress the stopSelf() observer while performing an in-place preset switch.
+                    proxyStarted = false
+                    withContext(Dispatchers.IO) {
+                        NativeProxy.nativeStop()
+                    }
+                    delay(150L)
+                    startProxy(newArgs)
+                    return@launch
+                }
+            }
+
+            if (autoReconnect) {
                 reconnectProxy(
                     reason = getString(R.string.reconnect_network_changed_reason, transportLabel),
                 )

@@ -35,6 +35,9 @@ object NativeProxy {
     external fun nativeGetStats(): String?
 
     @JvmStatic
+    external fun nativeResetStats()
+
+    @JvmStatic
     external fun nativeSetLogQuiet(quiet: Boolean)
 
     @JvmStatic

@@ -1,6 +1,7 @@
 package com.f1ndle.tgwsproxy.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -44,7 +45,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -59,13 +66,16 @@ import com.f1ndle.tgwsproxy.ProxyPreset
 import com.f1ndle.tgwsproxy.ProxyStatsData
 import com.f1ndle.tgwsproxy.QrCodeGenerator
 import com.f1ndle.tgwsproxy.R
+import com.f1ndle.tgwsproxy.SpeedSample
 import kotlinx.coroutines.delay
 
 @Composable
 internal fun LiveTelemetryBlock(
     stats: ProxyStatsData,
+    speedHistory: List<SpeedSample>,
     lanSharing: Boolean,
     onReconnect: () -> Unit,
+    onResetCounters: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onOpenLanQr: () -> Unit,
 ) {
@@ -126,13 +136,35 @@ internal fun LiveTelemetryBlock(
                 )
             }
             Spacer(Modifier.width(8.dp))
-            Text(
-                text = NetworkUtils.formatUptime(stats.startedAtMs, nowMs),
-                style = MaterialTheme.typography.labelSmall.copy(
-                    color = colors.textSecondary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                ),
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = NetworkUtils.formatUptime(stats.startedAtMs, nowMs),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = colors.textSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                    ),
+                )
+                if (stats.bytesUp > 0L || stats.bytesDown > 0L) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.stats_reset_counters),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = colors.accent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        modifier = Modifier.clickable(onClick = onResetCounters),
+                    )
+                }
+            }
+        }
+
+        // Mini real-time speed sparkline (last 60s)
+        if (speedHistory.size >= 2) {
+            SpeedSparklineCard(
+                history = speedHistory,
+                modifier = Modifier.fillMaxWidth(),
             )
         }
 
@@ -210,6 +242,111 @@ internal fun LiveTelemetryBlock(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SpeedSparklineCard(
+    history: List<SpeedSample>,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalAppColors.current
+    val peakBps = remember(history) {
+        history.maxOfOrNull { maxOf(it.downBps, it.upBps) }?.coerceAtLeast(1024L) ?: 1024L
+    }
+
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(colors.surface)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.stats_speed_graph_title),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = colors.textMuted,
+                    fontSize = 10.sp,
+                ),
+            )
+            Text(
+                text = "пик ${NetworkUtils.formatSpeed(peakBps)}",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = colors.textSecondary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                ),
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp),
+        ) {
+            val count = history.size
+            if (count < 2) return@Canvas
+            val w = size.width
+            val h = size.height
+            val stepX = w / (count - 1).coerceAtLeast(1)
+
+            // Subtle baseline
+            drawLine(
+                color = colors.textMuted.copy(alpha = 0.2f),
+                start = Offset(0f, h - 1f),
+                end = Offset(w, h - 1f),
+                strokeWidth = 1f,
+            )
+
+            // Download line + fill (accent)
+            val downLine = Path()
+            val downFill = Path()
+            history.forEachIndexed { idx, sample ->
+                val x = idx * stepX
+                val ratio = (sample.downBps.toFloat() / peakBps.toFloat()).coerceIn(0f, 1f)
+                val y = h - 2f - ratio * (h - 4f)
+                if (idx == 0) {
+                    downLine.moveTo(x, y)
+                    downFill.moveTo(x, h)
+                    downFill.lineTo(x, y)
+                } else {
+                    downLine.lineTo(x, y)
+                    downFill.lineTo(x, y)
+                }
+            }
+            downFill.lineTo(w, h)
+            downFill.close()
+
+            drawPath(
+                path = downFill,
+                brush = Brush.verticalGradient(
+                    colors = listOf(colors.accent.copy(alpha = 0.28f), Color.Transparent),
+                ),
+            )
+            drawPath(
+                path = downLine,
+                color = colors.accent,
+                style = Stroke(width = 2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
+
+            // Upload line (green)
+            val upLine = Path()
+            history.forEachIndexed { idx, sample ->
+                val x = idx * stepX
+                val ratio = (sample.upBps.toFloat() / peakBps.toFloat()).coerceIn(0f, 1f)
+                val y = h - 2f - ratio * (h - 4f)
+                if (idx == 0) upLine.moveTo(x, y) else upLine.lineTo(x, y)
+            }
+            drawPath(
+                path = upLine,
+                color = colors.statusGreen.copy(alpha = 0.85f),
+                style = Stroke(width = 1.6f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
         }
     }
 }
@@ -367,9 +504,14 @@ internal fun DiagnosticsDialog(
     results: List<ProbeResult>,
     onRetry: () -> Unit,
     onSelectDomain: (String) -> Unit,
+    onAutoSelectBest: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = LocalAppColors.current
+    val dcResults = remember(results) { results.filter { it.kind == "dc" } }
+    val nodeResults = remember(results) { results.filter { it.kind != "dc" } }
+    val fastestCf = remember(nodeResults) { nodeResults.firstOrNull { it.ok && it.kind == "cf" } }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.surface,
@@ -409,30 +551,106 @@ internal fun DiagnosticsDialog(
                         modifier = Modifier.padding(vertical = 12.dp),
                     )
                 } else {
-                    val okCount = results.count { it.ok }
+                    if (dcResults.isNotEmpty()) {
+                        Text(
+                            text = stringResource(R.string.diagnostics_dc_header),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = colors.textSecondary,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.sp,
+                            ),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            dcResults.forEach { dc ->
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(
+                                            if (dc.ok) colors.statusGreen.copy(alpha = 0.14f)
+                                            else colors.statusRed.copy(alpha = 0.14f),
+                                        )
+                                        .padding(vertical = 6.dp, horizontal = 3.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Text(
+                                        text = dc.target,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = if (dc.ok) colors.statusGreen else colors.statusRed,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp,
+                                        ),
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = if (dc.ok && dc.latencyMs != null) "${dc.latencyMs}ms" else "FAIL",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = if (dc.ok) colors.textPrimary else colors.statusRed,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 9.sp,
+                                        ),
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
+
+                    if (fastestCf != null && fastestCf.latencyMs != null) {
+                        Button(
+                            onClick = onAutoSelectBest,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(38.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = colors.statusGreen),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    R.string.diagnostics_auto_best,
+                                    fastestCf.target,
+                                    fastestCf.latencyMs,
+                                ),
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+
+                    val okCount = nodeResults.count { it.ok }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
                             .background(colors.background)
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
                     ) {
                         Text(
-                            text = stringResource(R.string.diagnostics_summary, okCount, results.size),
+                            text = stringResource(R.string.diagnostics_summary, okCount, nodeResults.size),
                             style = MaterialTheme.typography.labelMedium.copy(
                                 color = if (okCount > 0) colors.statusGreen else colors.statusRed,
                                 fontWeight = FontWeight.SemiBold,
                             ),
                         )
                     }
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(8.dp))
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(300.dp),
+                            .height(250.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(results) { item ->
+                        items(nodeResults) { item ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()

@@ -1,6 +1,7 @@
 package com.f1ndle.tgwsproxy
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -25,6 +26,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        intent?.dataString?.let { viewModel.handleDeepLink(it) }
         setContent {
             val permissionLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestPermission(),
@@ -49,12 +51,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.dataString?.let { viewModel.handleDeepLink(it) }
+    }
+
     override fun onResume() {
         super.onResume()
         ProxyBridge.syncFromNative()
         updateViewModel.onResume()
         viewModel.refreshKeepAliveStatus()
         viewModel.refreshLanIp()
+        viewModel.refreshBatteryStatus()
     }
 }
 

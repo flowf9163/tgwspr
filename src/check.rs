@@ -39,7 +39,8 @@ use crate::crypto::{self, ProtoTag, generate_client_handshake};
 use crate::faketls;
 use crate::outbound::OutboundConnector;
 use crate::ws_client::{
-    connect_cf_worker_ws_for_dc_with_outbound, connect_cf_ws_for_dc_with_outbound, ws_recv, ws_send,
+    connect_cf_worker_ws_for_dc_with_outbound_ip, connect_cf_ws_for_dc_with_outbound_ordered_ip,
+    connect_ws_for_dc_with_outbound, ws_recv, ws_send,
 };
 
 // ─── Probe result ─────────────────────────────────────────────────────────────
@@ -82,16 +83,19 @@ async fn probe_cf_domain(
     timeout: Duration,
     outbound: &OutboundConnector,
     cf_no_tls: bool,
+    cf_ip: Option<&str>,
 ) -> ProbeStatus {
     let start = Instant::now();
-    let (ws, _record, _all_redirects) = connect_cf_ws_for_dc_with_outbound(
+    let (ws, _record, _all_redirects) = connect_cf_ws_for_dc_with_outbound_ordered_ip(
         2,
         &[domain.to_string()],
         false,
         skip_tls,
         timeout,
         outbound,
+        0,
         cf_no_tls,
+        cf_ip,
     )
     .await;
     if ws.is_some() {
@@ -126,14 +130,15 @@ async fn probe_cf_worker(
     skip_tls: bool,
     timeout: Duration,
     outbound: &OutboundConnector,
+    cf_ip: Option<&str>,
 ) -> ProbeStatus {
     let Some(dst) = default_dc_ip(2) else {
         return ProbeStatus::Fail("DC 2 default IP is missing".to_string());
     };
 
     let start = Instant::now();
-    let ws = connect_cf_worker_ws_for_dc_with_outbound(
-        domain, dst, 2, false, skip_tls, timeout, outbound,
+    let ws = connect_cf_worker_ws_for_dc_with_outbound_ip(
+        domain, dst, 2, false, skip_tls, timeout, outbound, cf_ip,
     )
     .await;
     let Some(mut ws) = ws else {
@@ -297,6 +302,7 @@ pub async fn run_check_entries_with_outbound(
     let upstream_timeout = Duration::from_secs(config.upstream_connect_timeout.clamp(2, 5));
     let skip_tls = config.skip_tls_verify;
     let cf_no_tls = config.cf_no_tls;
+    let cf_ip = config.cf_ip();
 
     // Deduplicate CF domains while preserving order.
     let mut seen = HashSet::new();
@@ -309,7 +315,8 @@ pub async fn run_check_entries_with_outbound(
 
     let mut cf_entries: Vec<ProbeEntry> = stream::iter(cf_domains)
         .map(|domain| async move {
-            let status = probe_cf_domain(&domain, skip_tls, cf_timeout, outbound, cf_no_tls).await;
+            let status =
+                probe_cf_domain(&domain, skip_tls, cf_timeout, outbound, cf_no_tls, cf_ip).await;
             status.into_entry("cf", domain)
         })
         .buffer_unordered(4)
@@ -327,7 +334,7 @@ pub async fn run_check_entries_with_outbound(
     let worker_domains: Vec<String> = config.cf_worker_domains().to_vec();
     let worker_entries: Vec<ProbeEntry> = stream::iter(worker_domains)
         .map(|domain| async move {
-            let status = probe_cf_worker(&domain, skip_tls, cf_timeout, outbound).await;
+            let status = probe_cf_worker(&domain, skip_tls, cf_timeout, outbound, cf_ip).await;
             status.into_entry("worker", domain)
         })
         .buffer_unordered(2)
@@ -345,9 +352,123 @@ pub async fn run_check_entries_with_outbound(
         .collect()
         .await;
 
+    // Probe all 5 Telegram data centers (DC1..DC5) via the best working route
+    // (fastest CF domain -> working Worker -> direct WS).
+    let best_cf_domain = cf_entries
+        .iter()
+        .find(|e| e.ok)
+        .map(|e| e.target.clone());
+    let best_worker_domain = worker_entries
+        .iter()
+        .find(|e| e.ok)
+        .map(|e| e.target.clone());
+    let fronting = config.fronting_domain.as_deref();
+
+    let mut dc_entries: Vec<(u32, ProbeEntry)> = stream::iter(1u32..=5u32)
+        .map(|dc| {
+            let best_cf = best_cf_domain.clone();
+            let best_worker = best_worker_domain.clone();
+            async move {
+                let start = Instant::now();
+                let entry = if let Some(domain) = best_cf {
+                    let (ws, _, _) = connect_cf_ws_for_dc_with_outbound_ordered_ip(
+                        dc,
+                        &[domain.clone()],
+                        false,
+                        skip_tls,
+                        cf_timeout,
+                        outbound,
+                        0,
+                        cf_no_tls,
+                        cf_ip,
+                    )
+                    .await;
+                    if ws.is_some() {
+                        let ms = start.elapsed().as_millis() as u64;
+                        ProbeEntry {
+                            kind: "dc",
+                            target: format!("DC{dc}"),
+                            ok: true,
+                            latency_ms: Some(ms),
+                            detail: format!("{ms}ms via {domain}"),
+                        }
+                    } else {
+                        ProbeEntry {
+                            kind: "dc",
+                            target: format!("DC{dc}"),
+                            ok: false,
+                            latency_ms: None,
+                            detail: format!("unreachable via {domain}"),
+                        }
+                    }
+                } else if let Some(worker) = best_worker {
+                    let dst = default_dc_ip(dc).unwrap_or("149.154.167.51");
+                    let ws = connect_cf_worker_ws_for_dc_with_outbound_ip(
+                        &worker, dst, dc, false, skip_tls, cf_timeout, outbound, cf_ip,
+                    )
+                    .await;
+                    if ws.is_some() {
+                        let ms = start.elapsed().as_millis() as u64;
+                        ProbeEntry {
+                            kind: "dc",
+                            target: format!("DC{dc}"),
+                            ok: true,
+                            latency_ms: Some(ms),
+                            detail: format!("{ms}ms via Worker"),
+                        }
+                    } else {
+                        ProbeEntry {
+                            kind: "dc",
+                            target: format!("DC{dc}"),
+                            ok: false,
+                            latency_ms: None,
+                            detail: "unreachable via Worker".to_string(),
+                        }
+                    }
+                } else if let Some(ip) = default_dc_ip(dc) {
+                    let attempt = connect_ws_for_dc_with_outbound(
+                        ip, dc, false, skip_tls, cf_timeout, outbound, fronting,
+                    )
+                    .await;
+                    if attempt.ws.is_some() {
+                        let ms = start.elapsed().as_millis() as u64;
+                        ProbeEntry {
+                            kind: "dc",
+                            target: format!("DC{dc}"),
+                            ok: true,
+                            latency_ms: Some(ms),
+                            detail: format!("{ms}ms direct WS"),
+                        }
+                    } else {
+                        ProbeEntry {
+                            kind: "dc",
+                            target: format!("DC{dc}"),
+                            ok: false,
+                            latency_ms: None,
+                            detail: "direct WS unreachable".to_string(),
+                        }
+                    }
+                } else {
+                    ProbeEntry {
+                        kind: "dc",
+                        target: format!("DC{dc}"),
+                        ok: false,
+                        latency_ms: None,
+                        detail: "no DC IP".to_string(),
+                    }
+                };
+                (dc, entry)
+            }
+        })
+        .buffer_unordered(5)
+        .collect()
+        .await;
+    dc_entries.sort_by_key(|(dc, _)| *dc);
+
     let mut results = Vec::with_capacity(
-        worker_entries.len() + cf_entries.len() + mtproto_entries.len(),
+        dc_entries.len() + worker_entries.len() + cf_entries.len() + mtproto_entries.len(),
     );
+    results.extend(dc_entries.into_iter().map(|(_, e)| e));
     results.extend(worker_entries);
     results.extend(cf_entries);
     results.extend(mtproto_entries);
@@ -409,7 +530,15 @@ pub async fn run_check_with_outbound(config: &Config, outbound: &OutboundConnect
             // Flush so the user sees the label before the potentially slow probe.
             let _ = std::io::Write::flush(&mut std::io::stdout());
 
-            let status = probe_cf_domain(domain, skip_tls, cf_timeout, outbound, config.cf_no_tls).await;
+            let status = probe_cf_domain(
+                domain,
+                skip_tls,
+                cf_timeout,
+                outbound,
+                config.cf_no_tls,
+                config.cf_ip(),
+            )
+            .await;
             println!("[{}]  {}", status.marker(), status.detail());
 
             if !status.is_ok() {
@@ -426,7 +555,8 @@ pub async fn run_check_with_outbound(config: &Config, outbound: &OutboundConnect
             print!("  {:40}  ... ", domain);
             let _ = std::io::Write::flush(&mut std::io::stdout());
 
-            let status = probe_cf_worker(domain, skip_tls, cf_timeout, outbound).await;
+            let status =
+                probe_cf_worker(domain, skip_tls, cf_timeout, outbound, config.cf_ip()).await;
             println!("[{}]  {}", status.marker(), status.detail());
 
             if !status.is_ok() {

@@ -25,6 +25,8 @@ pub struct Runtime {
     /// in `proxy.rs`, which only that module's own fallback logic needs),
     /// which is why this lives on `Runtime` instead of a `proxy.rs` static.
     fronting_until: StdMutex<Option<Instant>>,
+    /// Optional Clean Cloudflare Anycast IP override (`--cf-ip`).
+    cf_ip: Option<String>,
 }
 
 impl Runtime {
@@ -34,7 +36,19 @@ impl Runtime {
             fronting_domain: None,
             fronting_cooldown: DEFAULT_FRONTING_COOLDOWN,
             fronting_until: StdMutex::new(None),
+            cf_ip: None,
         }
+    }
+
+    /// Configure the optional Clean Cloudflare Anycast IP override.
+    pub fn with_cf_ip(mut self, cf_ip: Option<String>) -> Self {
+        self.cf_ip = cf_ip;
+        self
+    }
+
+    /// The configured Clean Cloudflare IP, if any.
+    pub fn cf_ip(&self) -> Option<&str> {
+        self.cf_ip.as_deref()
     }
 
     /// Configure the domain-fronting fallback. `domain: None` keeps it disabled.

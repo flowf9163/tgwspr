@@ -114,12 +114,36 @@ pub async fn run_with_listen_and_reset(
     let outbound = config
         .outbound_connector()
         .map_err(RunError::InvalidOutbound)?;
-    let runtime = Arc::new(Runtime::new(outbound).with_fronting(
-        config.fronting_domain.clone(),
-        Duration::from_secs(config.fronting_cooldown),
-    ));
+    let runtime = Arc::new(
+        Runtime::new(outbound)
+            .with_fronting(
+                config.fronting_domain.clone(),
+                Duration::from_secs(config.fronting_cooldown),
+            )
+            .with_cf_ip(config.cf_ip().map(str::to_string)),
+    );
 
     tokio::pin!(shutdown);
+
+    // ── Remote managed domain list (--domains-url) ────────────────────────
+    if let Some(ref domains_url) = config.domains_url {
+        info!("Fetching managed CF domain list from {}…", domains_url);
+        let remote_domains = tokio::select! {
+            _ = &mut shutdown => {
+                info!("proxy stopped");
+                return Ok(());
+            }
+            fetched = default_domains::fetch_remote_domains_with_outbound(domains_url, runtime.outbound()) => fetched,
+        };
+        if !remote_domains.is_empty() {
+            info!("  Got {} managed CF domain(s)", remote_domains.len());
+            for d in remote_domains {
+                if !config.cf_domains.contains(&d) {
+                    config.cf_domains.push(d);
+                }
+            }
+        }
+    }
 
     // ── Default CF domain list (--default-domains) ────────────────────────
     // Fetch the obfuscated domain list from GitHub, deobfuscate it, and
@@ -137,7 +161,11 @@ pub async fn run_with_listen_and_reset(
             fetched = default_domains::fetch_default_domains_with_outbound(runtime.outbound()) => fetched,
         };
         info!("  Got {} default CF domain(s)", fetched.len());
-        config.cf_domains.extend(fetched);
+        for d in fetched {
+            if !config.cf_domains.contains(&d) {
+                config.cf_domains.push(d);
+            }
+        }
     }
 
     // ── Connectivity check mode (--check) ────────────────────────────────
@@ -285,6 +313,14 @@ pub async fn run_with_listen_and_reset(
         info!("  Outbound proxy: {}", summary);
     }
 
+    if let Some(doh_summary) = runtime.outbound().doh_summary() {
+        info!("  DoH resolver:   {}", doh_summary);
+    }
+
+    if let Some(cf_ip) = runtime.cf_ip() {
+        info!("  Clean CF IP:    {}", cf_ip);
+    }
+
     if let Some(domain) = runtime.fronting_domain() {
         if dc_redirects.is_empty() {
             warn!(
@@ -386,8 +422,9 @@ pub async fn run_with_listen_and_reset(
                     _ = notify.notified() => {
                         proxy::reset_all_cooldowns();
                         runtime_clone.deactivate_fronting();
+                        runtime_clone.outbound().clear_dns_cache();
                         pool_clone.clear_all().await;
-                        info!("network reset: cleared cooldowns and connection pool");
+                        info!("network reset: cleared cooldowns, DoH cache, and connection pool");
                         pool_clone.warmup(&config_clone).await;
                     }
                     _ = stop_rx.changed() => break,

@@ -6,11 +6,12 @@
 
 use std::collections::HashMap;
 use std::net::UdpSocket;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use clap::{Parser, ValueEnum};
 
 use crate::crypto;
+use crate::doh::DohResolver;
 use crate::outbound::OutboundConnector;
 
 // ─── Telegram DC default IPs ─────────────────────────────────────────────────
@@ -343,6 +344,23 @@ pub struct Config {
     /// upstream MTProto paths fail.
     #[arg(long = "no-tcp-fallback", env = "TG_NO_TCP_FALLBACK")]
     pub no_tcp_fallback: bool,
+
+    /// Clean Cloudflare Anycast IP override used when dialing `--cf-domain`
+    /// and `--cf-worker-domain` endpoints (keeps the real domain as TLS SNI
+    /// and HTTP Host).
+    #[arg(long = "cf-ip", value_name = "IP", env = "TG_CF_IP")]
+    pub cf_ip: Option<String>,
+
+    /// Built-in DNS-over-HTTPS resolver for bypassing ISP DNS poisoning.
+    /// Accepts `off`, `cloudflare`, `google`, `quad9`, `adguard`, or a custom
+    /// `https://...` RFC 8484 DoH endpoint URL.
+    #[arg(long = "doh", value_name = "PROVIDER_OR_URL", env = "TG_DOH")]
+    pub doh: Option<String>,
+
+    /// Optional remote plain-text domain list URL (one CF domain per line)
+    /// fetched with top priority before `--default-domains`.
+    #[arg(long = "domains-url", value_name = "URL", env = "TG_DOMAINS_URL")]
+    pub domains_url: Option<String>,
 
     // ── Timeout / cooldown knobs ─────────────────────────────────────────
     /// WebSocket connection timeout in seconds (normal path).
@@ -681,7 +699,11 @@ impl Config {
         // domain is configured or --default-domains was requested (in which
         // case CF proxy becomes the primary path for all DCs without explicit
         // IPs, and the default dc_ip list would be misleading).
-        if self.dc_ip.is_empty() && self.cf_domains.is_empty() && !self.default_domains {
+        if self.dc_ip.is_empty()
+            && self.cf_domains.is_empty()
+            && !self.default_domains
+            && self.domains_url.is_none()
+        {
             self.dc_ip = DEFAULT_DC_IP_TARGETS
                 .iter()
                 .map(|(dc, ip)| (*dc, ip.to_string()))
@@ -825,13 +847,26 @@ impl Config {
         }
     }
 
-    /// Build the outbound connector from CLI/env settings.
+    /// Clean Cloudflare Anycast IP override, trimmed (None if blank).
+    pub fn cf_ip(&self) -> Option<&str> {
+        self.cf_ip
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
+    /// Build the outbound connector from CLI/env settings (including DoH if set).
     pub fn outbound_connector(&self) -> Result<OutboundConnector, String> {
-        OutboundConnector::from_config(
+        let doh = match self.doh.as_deref() {
+            Some(spec) => DohResolver::parse(spec)?.map(Arc::new),
+            None => None,
+        };
+        Ok(OutboundConnector::from_config(
             self.outbound_proxy.as_deref(),
             self.no_proxy.as_deref(),
             !self.no_outbound_proxy,
-        )
+        )?
+        .with_doh(doh))
     }
 
     /// The address the TCP listener actually binds to.

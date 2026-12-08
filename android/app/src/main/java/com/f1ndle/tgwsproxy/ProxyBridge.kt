@@ -7,6 +7,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+data class SpeedSample(
+    val downBps: Long,
+    val upBps: Long,
+)
+
 data class ProxyStatsData(
     val bytesUp: Long = 0L,
     val bytesDown: Long = 0L,
@@ -51,6 +56,16 @@ object ProxyBridge {
     private val _stats = MutableStateFlow(ProxyStatsData())
     val stats: StateFlow<ProxyStatsData> = _stats.asStateFlow()
 
+    private val _speedHistory = MutableStateFlow<List<SpeedSample>>(emptyList())
+    val speedHistory: StateFlow<List<SpeedSample>> = _speedHistory.asStateFlow()
+
+    private val _configVersion = MutableStateFlow(0L)
+    val configVersion: StateFlow<Long> = _configVersion.asStateFlow()
+
+    fun notifyConfigChanged() {
+        _configVersion.value = _configVersion.value + 1L
+    }
+
     private var lastStatsSampleAtMs: Long = 0L
 
     fun setRunning(value: Boolean) {
@@ -58,8 +73,22 @@ object ProxyBridge {
         if (!value) {
             _tgLink.value = null
             _stats.value = ProxyStatsData()
+            _speedHistory.value = emptyList()
             lastStatsSampleAtMs = 0L
         }
+    }
+
+    fun resetCounters() {
+        val current = _stats.value
+        _stats.value = current.copy(
+            bytesUp = 0L,
+            bytesDown = 0L,
+            totalConnections = 0L,
+            speedUpBps = 0L,
+            speedDownBps = 0L,
+        )
+        _speedHistory.value = emptyList()
+        lastStatsSampleAtMs = System.currentTimeMillis()
     }
 
     fun updateStatsFromNative(raw: String, nowMs: Long = System.currentTimeMillis()) {
@@ -98,6 +127,9 @@ object ProxyBridge {
             speedUpBps = speedUp,
             speedDownBps = speedDown,
         )
+        val updatedHistory = (_speedHistory.value + SpeedSample(downBps = speedDown, upBps = speedUp))
+            .takeLast(MAX_SPEED_SAMPLES)
+        _speedHistory.value = updatedHistory
     }
 
     fun reportError(message: String) {
@@ -151,5 +183,7 @@ object ProxyBridge {
             _running.value = true
         }
     }
+
+    private const val MAX_SPEED_SAMPLES = 40
 }
 

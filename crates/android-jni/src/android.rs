@@ -209,6 +209,14 @@ pub extern "system" fn Java_com_f1ndle_tgwsproxy_NativeProxy_nativeGetStats<'cal
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_f1ndle_tgwsproxy_NativeProxy_nativeResetStats<'caller>(
+    _unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+) {
+    STATS.reset_counters();
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_f1ndle_tgwsproxy_NativeProxy_nativeSetLogQuiet<'caller>(
     _unowned_env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
@@ -472,9 +480,21 @@ fn run_check_tsv(args: &str) -> String {
     };
 
     let entries = rt.block_on(async move {
+        if let Some(ref domains_url) = config.domains_url {
+            let remote = default_domains::fetch_remote_domains_with_outbound(domains_url, &outbound).await;
+            for d in remote {
+                if !config.cf_domains.contains(&d) {
+                    config.cf_domains.push(d);
+                }
+            }
+        }
         if config.default_domains {
             let fetched = default_domains::fetch_default_domains_with_outbound(&outbound).await;
-            config.cf_domains.extend(fetched);
+            for d in fetched {
+                if !config.cf_domains.contains(&d) {
+                    config.cf_domains.push(d);
+                }
+            }
         }
         check::run_check_entries_with_outbound(&config, &outbound).await
     });

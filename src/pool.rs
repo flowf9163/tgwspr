@@ -31,7 +31,7 @@ use crate::config::Config;
 use crate::outbound::OutboundConnector;
 use crate::runtime::Runtime;
 use crate::ws_client::{
-    TgWsStream, connect_cf_record_with_outbound, connect_cf_worker_ws_for_dc_with_outbound,
+    TgWsStream, connect_cf_record_with_outbound_ip, connect_cf_worker_ws_for_dc_with_outbound_ip,
     connect_ws_for_dc_with_outbound, media_tag,
 };
 
@@ -504,9 +504,10 @@ impl WsPool {
     /// `--cf-domain` list; that still covers its `kwsN` *and* `kwsN-1` records,
     /// exactly as the inline path does.
     async fn cf_connect_one(&self, target: &CfTarget) -> Option<TgWsStream> {
+        let cf_ip = self.runtime.cf_ip();
         match target.tier {
             CfTier::Worker => {
-                connect_cf_worker_ws_for_dc_with_outbound(
+                connect_cf_worker_ws_for_dc_with_outbound_ip(
                     &target.domain,
                     &target.dst,
                     target.dc,
@@ -514,16 +515,18 @@ impl WsPool {
                     target.skip_tls_verify,
                     target.connect_timeout,
                     self.runtime.outbound(),
+                    cf_ip,
                 )
                 .await
             }
             CfTier::Proxy => {
-                connect_cf_record_with_outbound(
+                connect_cf_record_with_outbound_ip(
                     &target.domain,
                     target.skip_tls_verify,
                     target.connect_timeout,
                     self.runtime.outbound(),
                     target.cf_no_tls,
+                    cf_ip,
                 )
                 .await
             }

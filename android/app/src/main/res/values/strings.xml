@@ -251,4 +251,75 @@
     <string name="logs_share_chooser">Отправить логи</string>
     <string name="logs_recording_toggle">Запись логов</string>
     <string name="logs_empty_hint">Логи появятся после запуска прокси и активности Telegram</string>
+
+    <!-- Виджет -->
+    <string name="widget_label">TG WS Proxy</string>
+    <string name="widget_desc">Быстрый запуск, статус маршрута и трафик прокси</string>
+    <string name="widget_status_on">Прокси работает</string>
+    <string name="widget_status_off">Остановлен</string>
+
+    <!-- График, сброс трафика, диагностика DC1-DC5 -->
+    <string name="stats_speed_graph_title">Скорость (60 сек)</string>
+    <string name="stats_reset_counters">Сброс</string>
+    <string name="diagnostics_dc_header">Дата-центры Telegram (DC1–DC5)</string>
+    <string name="diagnostics_auto_best">Автовыбор лучшего (%1$s · %2$d мс)</string>
+
+    <!-- Автосмена профиля и автооткрытие TG -->
+    <string name="setting_auto_switch_preset_title">Автосмена профиля (Wi-Fi ↔ 4G)</string>
+    <string name="setting_auto_switch_preset_desc">Автоматически включать пресет «Wi-Fi» дома и «Мобильный» в сотовой сети</string>
+    <string name="setting_auto_open_tg_title">Автооткрытие Telegram</string>
+    <string name="setting_auto_open_tg_desc">Сразу открывать ссылку в Telegram после запуска прокси</string>
+
+    <!-- DoH и Clean CF IP -->
+    <string name="setting_doh_title">Встроенный DoH (DNS-over-HTTPS)</string>
+    <string name="setting_doh_off">Отключен (системный DNS)</string>
+    <string name="doh_dialog_title">DNS-over-HTTPS (DoH)</string>
+    <string name="doh_dialog_hint">Обход DNS-подмены и блокировок провайдера напрямую через HTTPS-резолвер:</string>
+    <string name="doh_custom_hint">Или свой URL (https://…/dns-query):</string>
+    <string name="setting_cf_ip_title">Чистый IP Cloudflare (Clean IP)</string>
+    <string name="setting_cf_ip_desc_empty">Авто (DNS резолв домена Cloudflare)</string>
+    <string name="cf_ip_dialog_title">Чистый IP Cloudflare</string>
+    <string name="cf_ip_dialog_hint">Принудительный Anycast IPv4 Cloudflare для подключения (SNI и Host домена сохраняются). Полезно, если оператор режет часть IP-подсетей CF:</string>
+
+    <!-- Конфиг экспорт/импорт и сброс -->
+    <string name="setting_config_share_title">Экспорт / Импорт конфига</string>
+    <string name="setting_config_share_desc">Поделиться настройками ссылкой tgws:// или QR-кодом (без секрета)</string>
+    <string name="config_share_dialog_title">Конфигурация (без секрета)</string>
+    <string name="config_share_tab_export">Экспорт</string>
+    <string name="config_share_tab_import">Импорт</string>
+    <string name="config_share_copy_link">Копировать tgws://</string>
+    <string name="config_share_copy_json">JSON</string>
+    <string name="config_share_paste_hint">Вставьте ссылку tgws://config?… или JSON-конфиг:</string>
+    <string name="config_share_apply_import">Загрузить конфиг</string>
+    <string name="config_share_invalid_error">Не удалось распознать ссылку tgws:// или JSON</string>
+    <string name="config_import_confirm_title">Импортировать настройки?</string>
+    <string name="config_import_confirm_apply">Применить</string>
+    <string name="config_imported">Конфигурация импортирована</string>
+    <string name="config_imported_restarting">Конфигурация импортирована · перезапуск…</string>
+    <string name="config_link_copied">Ссылка tgws:// скопирована (без секрета)</string>
+    <string name="config_json_copied">JSON-конфиг скопирован (без секрета)</string>
+    <string name="config_share_chooser">Поделиться конфигом TG WS Proxy</string>
+
+    <string name="setting_reset_defaults_title">Сбросить настройки</string>
+    <string name="setting_reset_defaults_desc">Вернуть параметры сети к стандартным (секрет сохранится)</string>
+    <string name="reset_defaults_dialog_title">Сбросить настройки?</string>
+    <string name="reset_defaults_dialog_desc">Все сетевые параметры (домены, пресеты, DoH, Clean IP, воркер) вернутся к значениям по умолчанию. Ваш MTProto-секрет и тема оформления сохранятся.</string>
+    <string name="reset_defaults_confirm">Сбросить</string>
+    <string name="reset_defaults_done">Настройки сброшены на стандартные</string>
+    <string name="reset_defaults_done_restarting">Настройки сброшены · перезапуск прокси…</string>
+
+    <!-- Выбор Telegram-клиента -->
+    <string name="tg_picker_title">Выберите клиент Telegram</string>
+    <string name="tg_picker_copy_link">Просто скопировать ссылку</string>
+
+    <!-- Помощник батареи (без Root) -->
+    <string name="setting_battery_title">Фоновая работа (без Root)</string>
+    <string name="setting_battery_ok">Оптимизация отключена · защита активна</string>
+    <string name="setting_battery_restricted">Ограничено системой · нажмите, чтобы исправить</string>
+    <string name="battery_dialog_title">Защита от выгрузки (без Root)</string>
+    <string name="battery_status_ok">Исключение из энергосбережения активно</string>
+    <string name="battery_status_restricted">Система может усыплять прокси в фоне</string>
+    <string name="battery_request_btn">Отключить оптимизацию батареи</string>
+    <string name="battery_open_app_settings">Открыть свойства приложения</string>
+    <string name="battery_oem_header">Рекомендации для %1$s:</string>
 </resources>

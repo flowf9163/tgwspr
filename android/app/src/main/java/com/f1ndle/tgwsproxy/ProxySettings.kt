@@ -37,9 +37,13 @@ data class ProxyConfigData(
     val keepAliveOomLock: Boolean = true,
     val lanSharing: Boolean = false,
     val autoReconnect: Boolean = true,
+    val autoSwitchPreset: Boolean = false,
+    val autoOpenTelegram: Boolean = false,
     val frontingDomain: String = "",
     val upstreamMtproto: String = "",
     val outboundProxy: String = "",
+    val cfIp: String = "",
+    val dohMode: String = "off",
 ) {
     private fun quoteIfNeeded(raw: String): String {
         val trimmed = raw.trim()
@@ -124,7 +128,19 @@ data class ProxyConfigData(
             parts.add(quoteIfNeeded(outboundProxy))
         }
 
+        if (cfIp.isNotBlank()) {
+            parts.add("--cf-ip")
+            parts.add(quoteIfNeeded(cfIp))
+        }
+
+        if (dohMode.isNotBlank() && !dohMode.equals("off", ignoreCase = true)) {
+            parts.add("--doh")
+            parts.add(quoteIfNeeded(dohMode))
+        }
+
         if (defaultDomains) {
+            parts.add("--domains-url")
+            parts.add(OTA_DOMAINS_URL)
             parts.add("--default-domains")
         }
 
@@ -241,6 +257,10 @@ class ProxySettingsRepository(context: Context) {
         _showWelcomeBanner.value = false
     }
 
+    fun reload() {
+        _config.value = loadConfig()
+    }
+
     private fun loadConfig(): ProxyConfigData {
         var secret = prefs.getString(KEY_SECRET, null)
         if (secret.isNullOrBlank()) {
@@ -271,9 +291,13 @@ class ProxySettingsRepository(context: Context) {
             keepAliveOomLock = prefs.getBoolean(KEY_KEEPALIVE_OOM_LOCK, true),
             lanSharing = prefs.getBoolean(KEY_LAN_SHARING, false),
             autoReconnect = prefs.getBoolean(KEY_AUTO_RECONNECT, true),
+            autoSwitchPreset = prefs.getBoolean(KEY_AUTO_SWITCH_PRESET, false),
+            autoOpenTelegram = prefs.getBoolean(KEY_AUTO_OPEN_TG, false),
             frontingDomain = prefs.getString(KEY_FRONTING_DOMAIN, "") ?: "",
             upstreamMtproto = prefs.getString(KEY_UPSTREAM_MTPROTO, "") ?: "",
             outboundProxy = prefs.getString(KEY_OUTBOUND_PROXY, "") ?: "",
+            cfIp = prefs.getString(KEY_CF_IP, "") ?: "",
+            dohMode = prefs.getString(KEY_DOH_MODE, "off") ?: "off",
         )
     }
 
@@ -457,7 +481,101 @@ class ProxySettingsRepository(context: Context) {
         _config.value = _config.value.copy(outboundProxy = value)
     }
 
+    fun updateCfIp(value: String) {
+        prefs.edit { putString(KEY_CF_IP, value) }
+        _config.value = _config.value.copy(cfIp = value)
+    }
+
+    fun updateDohMode(value: String) {
+        prefs.edit { putString(KEY_DOH_MODE, value) }
+        _config.value = _config.value.copy(dohMode = value)
+    }
+
+    fun updateAutoSwitchPreset(value: Boolean) {
+        prefs.edit { putBoolean(KEY_AUTO_SWITCH_PRESET, value) }
+        _config.value = _config.value.copy(autoSwitchPreset = value)
+    }
+
+    fun updateAutoOpenTelegram(value: Boolean) {
+        prefs.edit { putBoolean(KEY_AUTO_OPEN_TG, value) }
+        _config.value = _config.value.copy(autoOpenTelegram = value)
+    }
+
+    fun importConfig(imported: ImportedConfig) {
+        val current = _config.value
+        val next = current.copy(
+            connectionMode = imported.connectionMode ?: current.connectionMode,
+            cfNoTls = imported.cfNoTls ?: current.cfNoTls,
+            cfPriority = imported.cfPriority ?: current.cfPriority,
+            cfBalance = imported.cfBalance ?: current.cfBalance,
+            tcpFallback = imported.tcpFallback ?: current.tcpFallback,
+            defaultDomains = imported.defaultDomains ?: current.defaultDomains,
+            customDomain = imported.customDomain ?: current.customDomain,
+            workerDomain = imported.workerDomain ?: current.workerDomain,
+            faketlsDomain = imported.faketlsDomain ?: current.faketlsDomain,
+            poolSize = imported.poolSize ?: current.poolSize,
+            port = imported.port ?: current.port,
+            frontingDomain = imported.frontingDomain ?: current.frontingDomain,
+            cfIp = imported.cfIp ?: current.cfIp,
+            dohMode = imported.dohMode ?: current.dohMode,
+            upstreamMtproto = imported.upstreamMtproto ?: current.upstreamMtproto,
+        )
+        prefs.edit {
+            putString(KEY_CONNECTION_MODE, next.connectionMode)
+            putBoolean(KEY_CF_NO_TLS, next.cfNoTls)
+            putBoolean(KEY_CF_PRIORITY, next.cfPriority)
+            putBoolean(KEY_CF_BALANCE, next.cfBalance)
+            putBoolean(KEY_TCP_FALLBACK, next.tcpFallback)
+            putBoolean(KEY_DEFAULT_DOMAINS, next.defaultDomains)
+            putString(KEY_CUSTOM_DOMAIN, next.customDomain)
+            putString(KEY_WORKER_DOMAIN, next.workerDomain)
+            putString(KEY_FAKETLS_DOMAIN, next.faketlsDomain)
+            putInt(KEY_POOL_SIZE, next.poolSize)
+            putInt(KEY_PORT, next.port)
+            putString(KEY_FRONTING_DOMAIN, next.frontingDomain)
+            putString(KEY_CF_IP, next.cfIp)
+            putString(KEY_DOH_MODE, next.dohMode)
+            putString(KEY_UPSTREAM_MTPROTO, next.upstreamMtproto)
+        }
+        _config.value = next
+    }
+
+    fun resetToDefaults() {
+        val preservedSecret = _config.value.secret
+        val preservedTheme = _config.value.themeMode
+        val defaults = ProxyConfigData(
+            secret = preservedSecret,
+            themeMode = preservedTheme,
+        )
+        prefs.edit {
+            putBoolean(KEY_AUTOSTART, defaults.autostart)
+            putString(KEY_CONNECTION_MODE, defaults.connectionMode)
+            putBoolean(KEY_CF_NO_TLS, defaults.cfNoTls)
+            putBoolean(KEY_CF_PRIORITY, defaults.cfPriority)
+            putBoolean(KEY_CF_BALANCE, defaults.cfBalance)
+            putBoolean(KEY_TCP_FALLBACK, defaults.tcpFallback)
+            putBoolean(KEY_DEFAULT_DOMAINS, defaults.defaultDomains)
+            putString(KEY_CUSTOM_DOMAIN, defaults.customDomain)
+            putString(KEY_WORKER_DOMAIN, defaults.workerDomain)
+            putString(KEY_FAKETLS_DOMAIN, defaults.faketlsDomain)
+            putInt(KEY_POOL_SIZE, defaults.poolSize)
+            putInt(KEY_PORT, defaults.port)
+            putBoolean(KEY_QUIET, defaults.quiet)
+            putBoolean(KEY_LAN_SHARING, defaults.lanSharing)
+            putBoolean(KEY_AUTO_RECONNECT, defaults.autoReconnect)
+            putBoolean(KEY_AUTO_SWITCH_PRESET, defaults.autoSwitchPreset)
+            putBoolean(KEY_AUTO_OPEN_TG, defaults.autoOpenTelegram)
+            putString(KEY_FRONTING_DOMAIN, defaults.frontingDomain)
+            putString(KEY_UPSTREAM_MTPROTO, defaults.upstreamMtproto)
+            putString(KEY_OUTBOUND_PROXY, defaults.outboundProxy)
+            putString(KEY_CF_IP, defaults.cfIp)
+            putString(KEY_DOH_MODE, defaults.dohMode)
+        }
+        _config.value = defaults
+    }
+
     companion object {
+        const val OTA_DOMAINS_URL = "https://ota.f1ndle.biz/api/domains.txt"
         const val PREFS_NAME = "tg_ws_proxy_settings"
         const val KEY_AUTOSTART = "autostart"
         const val KEY_CONNECTION_MODE = "connection_mode"
@@ -482,9 +600,13 @@ class ProxySettingsRepository(context: Context) {
         const val KEY_WELCOME_BANNER_DISMISSED = "welcome_banner_dismissed"
         const val KEY_LAN_SHARING = "lan_sharing"
         const val KEY_AUTO_RECONNECT = "auto_reconnect"
+        const val KEY_AUTO_SWITCH_PRESET = "auto_switch_preset"
+        const val KEY_AUTO_OPEN_TG = "auto_open_tg"
         const val KEY_FRONTING_DOMAIN = "fronting_domain"
         const val KEY_UPSTREAM_MTPROTO = "upstream_mtproto"
         const val KEY_OUTBOUND_PROXY = "outbound_proxy"
+        const val KEY_CF_IP = "cf_ip"
+        const val KEY_DOH_MODE = "doh_mode"
 
         fun generateSecret(): String {
             val bytes = ByteArray(16)
@@ -505,6 +627,11 @@ class ProxySettingsRepository(context: Context) {
         fun isAutoReconnectEnabled(context: Context): Boolean {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             return prefs.getBoolean(KEY_AUTO_RECONNECT, true)
+        }
+
+        fun isAutoSwitchPresetEnabled(context: Context): Boolean {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            return prefs.getBoolean(KEY_AUTO_SWITCH_PRESET, false)
         }
     }
 }

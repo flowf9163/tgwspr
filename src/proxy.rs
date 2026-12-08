@@ -57,8 +57,8 @@ use crate::pool::{CfTarget, CfTier, WsPool};
 use crate::runtime::Runtime;
 use crate::splitter::MsgSplitter;
 use crate::ws_client::{
-    TgWsStream, WsAttempt, connect_cf_worker_ws_for_dc_with_outbound,
-    connect_cf_ws_for_dc_with_outbound_ordered, connect_ws_for_dc_with_outbound, media_tag,
+    TgWsStream, WsAttempt, connect_cf_worker_ws_for_dc_with_outbound_ip,
+    connect_cf_ws_for_dc_with_outbound_ordered_ip, connect_ws_for_dc_with_outbound, media_tag,
 };
 
 type TcpReader = OwnedReadHalf;
@@ -973,7 +973,7 @@ impl Route<'_> {
                 self.label, self.dc, self.media, reason, worker_domain, dst
             );
 
-            let ws = connect_cf_worker_ws_for_dc_with_outbound(
+            let ws = connect_cf_worker_ws_for_dc_with_outbound_ip(
                 worker_domain,
                 dst,
                 self.dc,
@@ -981,6 +981,7 @@ impl Route<'_> {
                 self.config.skip_tls_verify,
                 self.timeouts.cf_connect,
                 self.runtime.outbound(),
+                self.runtime.cf_ip(),
             )
             .await;
 
@@ -1069,7 +1070,7 @@ impl Route<'_> {
             self.label, self.dc, self.media, reason, self.config.cf_domains
         );
 
-        let (ws, domain, _all_redirects) = connect_cf_ws_for_dc_with_outbound_ordered(
+        let (ws, domain, _all_redirects) = connect_cf_ws_for_dc_with_outbound_ordered_ip(
             self.dc,
             &self.config.cf_domains,
             self.is_media,
@@ -1078,6 +1079,7 @@ impl Route<'_> {
             self.runtime.outbound(),
             first_domain,
             self.config.cf_no_tls,
+            self.runtime.cf_ip(),
         )
         .await;
 
@@ -2291,7 +2293,7 @@ async fn handle_socks5_stream(
                 if CF_WORKER_FAIL.active(worker_domain) {
                     continue;
                 }
-                if let Some(ws) = connect_cf_worker_ws_for_dc_with_outbound(
+                if let Some(ws) = connect_cf_worker_ws_for_dc_with_outbound_ip(
                     worker_domain,
                     &dst,
                     dc,
@@ -2299,6 +2301,7 @@ async fn handle_socks5_stream(
                     config.skip_tls_verify,
                     timeouts.cf_connect,
                     runtime.outbound(),
+                    runtime.cf_ip(),
                 )
                 .await
                 {
@@ -2326,7 +2329,7 @@ async fn handle_socks5_stream(
             ws_stream = Some(ws);
         } else {
             let first_domain = balance_offset(cf_domains, config.cf_balance, &CF_BALANCE_COUNTER);
-            let (ws, domain, _) = connect_cf_ws_for_dc_with_outbound_ordered(
+            let (ws, domain, _) = connect_cf_ws_for_dc_with_outbound_ordered_ip(
                 dc,
                 cf_domains,
                 is_media,
@@ -2335,6 +2338,7 @@ async fn handle_socks5_stream(
                 runtime.outbound(),
                 first_domain,
                 config.cf_no_tls,
+                runtime.cf_ip(),
             )
             .await;
             if ws.is_some() {

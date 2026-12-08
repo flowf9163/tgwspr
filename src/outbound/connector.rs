@@ -1,13 +1,16 @@
 use std::borrow::Cow;
 use std::net::IpAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_http_proxy::{http_connect_tokio, http_connect_tokio_with_basic_auth};
 use tokio::net::{TcpStream, lookup_host};
 use tokio_socks::TargetAddr;
 use tokio_socks::tcp::Socks5Stream;
+use tracing::debug;
 
 use super::config::{OutboundConfig, ProxyConfig, ProxyKind};
+use crate::doh::DohResolver;
 
 /// Why an outbound connect failed.
 ///
@@ -48,6 +51,7 @@ impl std::error::Error for OutboundError {}
 
 pub struct OutboundConnector {
     config: OutboundConfig,
+    doh: Option<Arc<DohResolver>>,
 }
 
 impl OutboundConnector {
@@ -57,6 +61,7 @@ impl OutboundConnector {
                 proxy: None,
                 no_proxy: None,
             },
+            doh: None,
         }
     }
 
@@ -67,7 +72,24 @@ impl OutboundConnector {
     ) -> Result<Self, String> {
         Ok(Self {
             config: OutboundConfig::from_sources(outbound_proxy, no_proxy, use_env)?,
+            doh: None,
         })
+    }
+
+    /// Attach an optional DNS-over-HTTPS resolver for direct hostname lookups.
+    pub fn with_doh(mut self, doh: Option<Arc<DohResolver>>) -> Self {
+        self.doh = doh;
+        self
+    }
+
+    pub fn doh_summary(&self) -> Option<&str> {
+        self.doh.as_deref().map(DohResolver::summary)
+    }
+
+    pub fn clear_dns_cache(&self) {
+        if let Some(ref doh) = self.doh {
+            doh.clear_cache();
+        }
     }
 
     pub fn summary(&self) -> Option<String> {
@@ -81,11 +103,11 @@ impl OutboundConnector {
         timeout: Duration,
     ) -> Result<TcpStream, OutboundError> {
         let Some(proxy) = &self.config.proxy else {
-            return connect_direct(target_host, target_port, timeout).await;
+            return connect_direct(target_host, target_port, timeout, self.doh.as_deref()).await;
         };
 
         if self.should_bypass(target_host, target_port) {
-            return connect_direct(target_host, target_port, timeout).await;
+            return connect_direct(target_host, target_port, timeout, self.doh.as_deref()).await;
         }
 
         match tokio::time::timeout(timeout, connect_via_proxy(proxy, target_host, target_port))
@@ -111,11 +133,45 @@ async fn connect_direct(
     host: &str,
     port: u16,
     timeout: Duration,
+    doh: Option<&DohResolver>,
 ) -> Result<TcpStream, OutboundError> {
-    match tokio::time::timeout(timeout, connect_tcp(host, port)).await {
+    match tokio::time::timeout(timeout, connect_tcp_with_doh(host, port, doh, timeout)).await {
         Ok(result) => result.map_err(OutboundError::failed),
         Err(_) => Err(OutboundError::timed_out("TCP connect timed out")),
     }
+}
+
+async fn connect_tcp_with_doh(
+    host: &str,
+    port: u16,
+    doh: Option<&DohResolver>,
+    timeout: Duration,
+) -> Result<TcpStream, String> {
+    if host.parse::<IpAddr>().is_err()
+        && let Some(resolver) = doh
+    {
+        match resolver
+            .resolve_a(host, timeout.min(Duration::from_secs(4)))
+            .await
+        {
+            Ok(ips) => {
+                let mut last_err = None;
+                for ip in ips.into_iter().take(2) {
+                    match TcpStream::connect((ip, port)).await {
+                        Ok(stream) => return Ok(stream),
+                        Err(e) => last_err = Some(format!("TCP connect ({ip}): {e}")),
+                    }
+                }
+                if let Some(err) = last_err {
+                    return Err(err);
+                }
+            }
+            Err(e) => {
+                debug!("DoH resolve failed for {host}: {e}; falling back to system DNS");
+            }
+        }
+    }
+    connect_tcp(host, port).await
 }
 
 async fn connect_via_proxy(

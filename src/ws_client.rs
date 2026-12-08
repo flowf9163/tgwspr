@@ -745,22 +745,50 @@ pub(crate) async fn connect_cf_ws_for_dc_with_outbound_ordered(
     first_domain: usize,
     cf_no_tls: bool,
 ) -> (Option<TgWsStream>, Option<String>, bool) {
+    connect_cf_ws_for_dc_with_outbound_ordered_ip(
+        dc,
+        cf_domains,
+        is_media,
+        skip_tls_verify,
+        timeout,
+        outbound,
+        first_domain,
+        cf_no_tls,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn connect_cf_ws_for_dc_with_outbound_ordered_ip(
+    dc: u32,
+    cf_domains: &[String],
+    is_media: bool,
+    skip_tls_verify: bool,
+    timeout: Duration,
+    outbound: &OutboundConnector,
+    first_domain: usize,
+    cf_no_tls: bool,
+    cf_ip: Option<&str>,
+) -> (Option<TgWsStream>, Option<String>, bool) {
     let media = media_tag(is_media);
     let mut all_redirects = true;
     let mut attempts = CfAttempts::with_offset(dc, cf_domains, is_media, first_domain);
 
     while let Some(domain) = attempts.next_domain() {
-        debug!("CF WS trying DC{}{} → {} (no_tls={})", dc, media, domain, cf_no_tls);
+        debug!(
+            "CF WS trying DC{}{} → {} (no_tls={}, cf_ip={:?})",
+            dc, media, domain, cf_no_tls, cf_ip
+        );
 
         // Separate TLS SNI from WebSocket Host: use base domain (without kwsN.)
         // as TLS SNI to prevent DPI filtering on `kws*` and match Cloudflare certs,
         // while preserving `kwsN.<domain>` as the HTTP Host header for DC routing.
         let base_domain = domain.split_once('.').map(|(_, b)| b).unwrap_or(&domain);
+        let dial_host = cf_ip.unwrap_or(&domain);
 
-        // Pass the CF domain as the TCP host so that Tokio's DNS resolution
-        // returns Cloudflare's anycast IP rather than Telegram's DC IP.
         match connect_cf_ws_with_outbound(
-            &domain,
+            dial_host,
             &domain,
             skip_tls_verify,
             timeout,
@@ -820,9 +848,22 @@ pub async fn connect_cf_record_with_outbound(
     outbound: &OutboundConnector,
     cf_no_tls: bool,
 ) -> Option<TgWsStream> {
+    connect_cf_record_with_outbound_ip(record, skip_tls_verify, timeout, outbound, cf_no_tls, None)
+        .await
+}
+
+pub(crate) async fn connect_cf_record_with_outbound_ip(
+    record: &str,
+    skip_tls_verify: bool,
+    timeout: Duration,
+    outbound: &OutboundConnector,
+    cf_no_tls: bool,
+    cf_ip: Option<&str>,
+) -> Option<TgWsStream> {
     let base_domain = record.split_once('.').map(|(_, b)| b).unwrap_or(record);
+    let dial_host = cf_ip.unwrap_or(record);
     match connect_cf_ws_with_outbound(
-        record,
+        dial_host,
         record,
         skip_tls_verify,
         timeout,
@@ -874,15 +915,40 @@ pub async fn connect_cf_worker_ws_for_dc_with_outbound(
     timeout: Duration,
     outbound: &OutboundConnector,
 ) -> Option<TgWsStream> {
+    connect_cf_worker_ws_for_dc_with_outbound_ip(
+        worker_domain,
+        dst,
+        dc,
+        is_media,
+        skip_tls_verify,
+        timeout,
+        outbound,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn connect_cf_worker_ws_for_dc_with_outbound_ip(
+    worker_domain: &str,
+    dst: &str,
+    dc: u32,
+    is_media: bool,
+    skip_tls_verify: bool,
+    timeout: Duration,
+    outbound: &OutboundConnector,
+    cf_ip: Option<&str>,
+) -> Option<TgWsStream> {
     let path = cf_worker_path(dst, dc, is_media);
     let media = media_tag(is_media);
+    let dial_host = cf_ip.unwrap_or(worker_domain);
     debug!(
-        "CF Worker trying DC{}{} → {} via {}",
-        dc, media, dst, worker_domain
+        "CF Worker trying DC{}{} → {} via {} (cf_ip={:?})",
+        dc, media, dst, worker_domain, cf_ip
     );
 
     match connect_ws_with_path(
-        worker_domain,
+        dial_host,
         worker_domain,
         &path,
         false,

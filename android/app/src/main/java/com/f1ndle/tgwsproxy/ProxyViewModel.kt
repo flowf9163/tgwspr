@@ -23,6 +23,7 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
     val tgLink = ProxyBridge.tgLink
     val error = ProxyBridge.error
     val stats = ProxyBridge.stats
+    val speedHistory = ProxyBridge.speedHistory
 
     private val _logs = mutableStateListOf<LogLine>()
     val logs: List<LogLine> = _logs
@@ -84,6 +85,33 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
     private val _showOutboundProxyDialog = MutableStateFlow(false)
     val showOutboundProxyDialog: StateFlow<Boolean> = _showOutboundProxyDialog.asStateFlow()
 
+    private val _showDohDialog = MutableStateFlow(false)
+    val showDohDialog: StateFlow<Boolean> = _showDohDialog.asStateFlow()
+
+    private val _showCfIpDialog = MutableStateFlow(false)
+    val showCfIpDialog: StateFlow<Boolean> = _showCfIpDialog.asStateFlow()
+
+    private val _showConfigShareDialog = MutableStateFlow(false)
+    val showConfigShareDialog: StateFlow<Boolean> = _showConfigShareDialog.asStateFlow()
+
+    private val _pendingImportConfig = MutableStateFlow<ImportedConfig?>(null)
+    val pendingImportConfig: StateFlow<ImportedConfig?> = _pendingImportConfig.asStateFlow()
+
+    private val _showResetDefaultsDialog = MutableStateFlow(false)
+    val showResetDefaultsDialog: StateFlow<Boolean> = _showResetDefaultsDialog.asStateFlow()
+
+    private val _showBatteryGuideDialog = MutableStateFlow(false)
+    val showBatteryGuideDialog: StateFlow<Boolean> = _showBatteryGuideDialog.asStateFlow()
+
+    private val _isBatteryUnrestricted = MutableStateFlow(true)
+    val isBatteryUnrestricted: StateFlow<Boolean> = _isBatteryUnrestricted.asStateFlow()
+
+    private val _telegramClientPickerLink = MutableStateFlow<String?>(null)
+    val telegramClientPickerLink: StateFlow<String?> = _telegramClientPickerLink.asStateFlow()
+
+    private val _installedTelegramClients = MutableStateFlow<List<TelegramClientApp>>(emptyList())
+    val installedTelegramClients: StateFlow<List<TelegramClientApp>> = _installedTelegramClients.asStateFlow()
+
     private val _keepAliveStatus = MutableStateFlow(com.f1ndle.tgwsproxy.keepalive.KeepAliveStatus())
     val keepAliveStatus: StateFlow<com.f1ndle.tgwsproxy.keepalive.KeepAliveStatus> = _keepAliveStatus.asStateFlow()
 
@@ -115,10 +143,18 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
     init {
         ProxyBridge.syncFromNative()
         refreshLanIp()
+        refreshBatteryStatus()
         com.f1ndle.tgwsproxy.keepalive.ShizukuHelper.init {
             refreshKeepAliveStatus()
         }
         refreshKeepAliveStatus()
+        viewModelScope.launch {
+            ProxyBridge.configVersion.collect { version ->
+                if (version > 0L) {
+                    repository.reload()
+                }
+            }
+        }
         viewModelScope.launch {
             quotesManager.syncQuotes()
         }
@@ -175,7 +211,7 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
 
     fun start() {
         ProxyBridge.clearError()
-        autoOpenPending = false
+        autoOpenPending = config.value.autoOpenTelegram
         val args = config.value.buildCliArgs()
         ProxyService.start(getApplication(), args)
     }
@@ -189,6 +225,15 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
         if (running.value) {
             ProxyService.reconnect(getApplication())
         }
+    }
+
+    fun resetTrafficCounters() {
+        try {
+            NativeProxy.nativeResetStats()
+        } catch (_: Throwable) {
+        }
+        ProxyBridge.resetCounters()
+        ProxyWidgetProvider.requestUpdate(getApplication())
     }
 
     private fun restartIfRunning() {
@@ -214,28 +259,46 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openLink() {
         onUserAction()
-        val link = config.value.expectedTgLink
-        val intent = Intent(Intent.ACTION_VIEW, link.toUri()).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        try {
-            getApplication<Application>().startActivity(intent)
-        } catch (_: ActivityNotFoundException) {
-            ProxyBridge.reportMessage(getApplication<Application>().getString(R.string.telegram_missing))
-        }
+        launchTelegramLink(config.value.expectedTgLink)
     }
 
     fun openSocks5Link() {
         onUserAction()
-        val link = config.value.expectedSocks5Link
-        val intent = Intent(Intent.ACTION_VIEW, link.toUri()).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        launchTelegramLink(config.value.expectedSocks5Link)
+    }
+
+    private fun launchTelegramLink(link: String) {
+        val app = getApplication<Application>()
+        val clients = TelegramClientHelper.findInstalledClients(app)
+        if (clients.size > 1) {
+            _installedTelegramClients.value = clients
+            _telegramClientPickerLink.value = link
+            return
         }
-        try {
-            getApplication<Application>().startActivity(intent)
-        } catch (_: ActivityNotFoundException) {
-            ProxyBridge.reportMessage(getApplication<Application>().getString(R.string.telegram_missing))
+        val pkg = clients.firstOrNull()?.packageName
+        if (!TelegramClientHelper.openLink(app, link, pkg)) {
+            ProxyBridge.reportMessage(app.getString(R.string.telegram_missing))
         }
+    }
+
+    fun openLinkInClient(packageName: String) {
+        val link = _telegramClientPickerLink.value ?: return
+        _telegramClientPickerLink.value = null
+        val app = getApplication<Application>()
+        if (!TelegramClientHelper.openLink(app, link, packageName)) {
+            ProxyBridge.reportMessage(app.getString(R.string.telegram_missing))
+        }
+    }
+
+    fun copyPickerLink() {
+        val link = _telegramClientPickerLink.value ?: return
+        _telegramClientPickerLink.value = null
+        val app = getApplication<Application>()
+        copyToClipboard("Telegram Proxy", link, app.getString(R.string.lan_qr_link_copied))
+    }
+
+    fun dismissTelegramClientPicker() {
+        _telegramClientPickerLink.value = null
     }
 
     fun updateAutostart(enabled: Boolean) = repository.updateAutostart(enabled)
@@ -292,6 +355,116 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
         repository.updateOutboundProxy(url.trim())
         if (running.value) {
             restartIfRunning()
+        }
+    }
+
+    fun updateCfIp(ip: String) {
+        repository.updateCfIp(ip.trim())
+        if (running.value) {
+            restartIfRunning()
+        }
+    }
+
+    fun updateDohMode(mode: String) {
+        repository.updateDohMode(mode.trim())
+        if (running.value) {
+            restartIfRunning()
+        }
+    }
+
+    fun updateAutoSwitchPreset(enabled: Boolean) = repository.updateAutoSwitchPreset(enabled)
+    fun updateAutoOpenTelegram(enabled: Boolean) = repository.updateAutoOpenTelegram(enabled)
+
+    fun refreshBatteryStatus() {
+        _isBatteryUnrestricted.value = BatteryOptimizationHelper.isIgnoringBatteryOptimizations(getApplication())
+    }
+
+    fun requestBatteryUnrestricted() {
+        BatteryOptimizationHelper.requestIgnoreBatteryOptimizations(getApplication())
+    }
+
+    fun openAppBatteryDetails() {
+        BatteryOptimizationHelper.openAppDetailsSettings(getApplication())
+    }
+
+    fun handleDeepLink(rawUri: String) {
+        val parsed = ConfigShareHelper.parseImport(rawUri) ?: return
+        _pendingImportConfig.value = parsed
+    }
+
+    fun tryImportManualConfig(raw: String): Boolean {
+        val parsed = ConfigShareHelper.parseImport(raw)
+        return if (parsed != null) {
+            _showConfigShareDialog.value = false
+            _pendingImportConfig.value = parsed
+            true
+        } else {
+            false
+        }
+    }
+
+    fun confirmImportConfig() {
+        val pending = _pendingImportConfig.value ?: return
+        _pendingImportConfig.value = null
+        repository.importConfig(pending)
+        val app = getApplication<Application>()
+        if (running.value) {
+            restartIfRunning()
+            ProxyBridge.reportMessage(app.getString(R.string.config_imported_restarting))
+        } else {
+            ProxyBridge.reportMessage(app.getString(R.string.config_imported))
+        }
+    }
+
+    fun dismissPendingImport() {
+        _pendingImportConfig.value = null
+    }
+
+    fun copyConfigShareLink() {
+        val app = getApplication<Application>()
+        val uri = ConfigShareHelper.exportToUri(config.value)
+        copyToClipboard("TG WS Config", uri, app.getString(R.string.config_link_copied))
+    }
+
+    fun copyConfigJson() {
+        val app = getApplication<Application>()
+        val json = ConfigShareHelper.exportToJson(config.value)
+        copyToClipboard("TG WS Config JSON", json, app.getString(R.string.config_json_copied))
+    }
+
+    fun shareConfigLink() {
+        val app = getApplication<Application>()
+        val uri = ConfigShareHelper.exportToUri(config.value)
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, uri)
+        }
+        val chooser = Intent.createChooser(sendIntent, app.getString(R.string.config_share_chooser)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            app.startActivity(chooser)
+        } catch (_: Throwable) {
+            copyConfigShareLink()
+        }
+    }
+
+    fun confirmResetDefaults() {
+        _showResetDefaultsDialog.value = false
+        repository.resetToDefaults()
+        val app = getApplication<Application>()
+        if (running.value) {
+            restartIfRunning()
+            ProxyBridge.reportMessage(app.getString(R.string.reset_defaults_done_restarting))
+        } else {
+            ProxyBridge.reportMessage(app.getString(R.string.reset_defaults_done))
+        }
+    }
+
+    fun autoSelectFastestDomain() {
+        val fastest = _probeResults.value.firstOrNull { it.ok && it.kind == "cf" }
+        if (fastest != null) {
+            selectDomainFromDiagnostics(fastest.target)
         }
     }
 
@@ -549,6 +722,29 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setShowOutboundProxyDialog(show: Boolean) {
         _showOutboundProxyDialog.value = show
+    }
+
+    fun setShowDohDialog(show: Boolean) {
+        _showDohDialog.value = show
+    }
+
+    fun setShowCfIpDialog(show: Boolean) {
+        _showCfIpDialog.value = show
+    }
+
+    fun setShowConfigShareDialog(show: Boolean) {
+        _showConfigShareDialog.value = show
+    }
+
+    fun setShowResetDefaultsDialog(show: Boolean) {
+        _showResetDefaultsDialog.value = show
+    }
+
+    fun setShowBatteryGuideDialog(show: Boolean) {
+        if (show) {
+            refreshBatteryStatus()
+        }
+        _showBatteryGuideDialog.value = show
     }
 
     fun clearLogs() {

@@ -92,6 +92,14 @@ impl ProxyStats {
         self.active_connections.store(0, Ordering::Relaxed);
     }
 
+    /// Zero accumulated byte and total-connection counters mid-session without
+    /// touching `started_at_ms`, active connections, or route info.
+    pub fn reset_counters(&self) {
+        self.bytes_up.store(0, Ordering::Relaxed);
+        self.bytes_down.store(0, Ordering::Relaxed);
+        self.total_connections.store(0, Ordering::Relaxed);
+    }
+
     #[inline]
     pub fn add_up(&self, bytes: u64) {
         if bytes > 0 {
