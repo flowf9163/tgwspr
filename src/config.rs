@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::net::UdpSocket;
 use std::sync::OnceLock;
 
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 
 use crate::crypto;
 use crate::outbound::OutboundConnector;
@@ -143,6 +143,28 @@ fn parse_dc_ip(s: &str) -> Result<(u32, String), String> {
         .map_err(|_| format!("invalid IP address {ip_s:?}"))?;
 
     Ok((dc, ip_s.to_string()))
+}
+
+/// Accepted inbound protocol mode for local client connections.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
+pub enum ProxyMode {
+    /// Auto-detect SOCKS5 (`0x05`) and MTProto on the same port.
+    #[default]
+    Hybrid,
+    /// Accept only MTProto connections (skip SOCKS5 detection).
+    Mtproto,
+    /// Accept only SOCKS5 connections.
+    Socks5,
+}
+
+impl ProxyMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Hybrid => "hybrid (MTProto + SOCKS5)",
+            Self::Mtproto => "MTProto only",
+            Self::Socks5 => "SOCKS5 only",
+        }
+    }
 }
 
 #[derive(Parser, Clone, Debug)]
@@ -311,6 +333,16 @@ pub struct Config {
     /// Cloudflare is dropped. Inner MTProto payload remains encrypted.
     #[arg(long = "cf-no-tls", alias = "cf-disable-tls", env = "TG_CF_NO_TLS")]
     pub cf_no_tls: bool,
+
+    /// Inbound client protocol mode: `hybrid` (auto-detect MTProto + SOCKS5),
+    /// `mtproto`, or `socks5`.
+    #[arg(long = "mode", value_enum, default_value_t = ProxyMode::Hybrid, env = "TG_MODE")]
+    pub mode: ProxyMode,
+
+    /// Disable the direct TCP fallback when all WebSocket / Cloudflare /
+    /// upstream MTProto paths fail.
+    #[arg(long = "no-tcp-fallback", env = "TG_NO_TCP_FALLBACK")]
+    pub no_tcp_fallback: bool,
 
     // ── Timeout / cooldown knobs ─────────────────────────────────────────
     /// WebSocket connection timeout in seconds (normal path).

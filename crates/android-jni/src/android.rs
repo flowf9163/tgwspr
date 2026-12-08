@@ -7,7 +7,7 @@
 
 use std::cell::Cell;
 use std::io::{self, Write};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use jni::objects::{Global, JClass, JObject, JString, JValue, JValueOwned};
@@ -15,13 +15,17 @@ use jni::signature::MethodSignature;
 use jni::strings::JNIString;
 use jni::sys::{JNI_FALSE, JNI_TRUE, JNI_VERSION_1_6, jboolean, jstring};
 use jni::{EnvUnowned, Outcome, jni_sig};
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
 use tracing_subscriber::{EnvFilter, Registry, fmt::MakeWriter, reload};
 
+use tg_ws_proxy_rs::check;
 use tg_ws_proxy_rs::config::Config;
+use tg_ws_proxy_rs::default_domains;
+use tg_ws_proxy_rs::proxy;
 use tg_ws_proxy_rs::server;
+use tg_ws_proxy_rs::stats::STATS;
 
 static JVM: OnceLock<jni::JavaVM> = OnceLock::new();
 /// Cached in [`JNI_OnLoad`] / the first `native*` call, while the thread still
@@ -49,6 +53,7 @@ static VOID_SIG: MethodSignature = jni_sig!(() -> void);
 
 struct ProxyState {
     shutdown: Option<watch::Sender<bool>>,
+    reset_notify: Option<Arc<Notify>>,
     thread: Option<std::thread::JoinHandle<()>>,
     /// Set by [`stop_proxy`], cleared when the worker is reaped.  The two
     /// readers need different answers while the runtime winds down: Kotlin
@@ -62,6 +67,7 @@ struct ProxyState {
 
 static STATE: Mutex<ProxyState> = Mutex::new(ProxyState {
     shutdown: None,
+    reset_notify: None,
     thread: None,
     stopping: false,
 });
@@ -161,6 +167,82 @@ pub extern "system" fn Java_com_f1ndle_tgwsproxy_NativeProxy_nativeTrimMemory<
     trim_native_memory();
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_f1ndle_tgwsproxy_NativeProxy_nativeResetConnections<
+    'caller,
+>(
+    _unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+) {
+    proxy::reset_all_cooldowns();
+    if let Ok(state) = STATE.lock()
+        && let Some(notify) = &state.reset_notify
+    {
+        notify.notify_one();
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_f1ndle_tgwsproxy_NativeProxy_nativeGetStats<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+) -> jstring {
+    unowned_env
+        .with_env(|env| -> jni::errors::Result<jstring> {
+            let snap = STATS.snapshot();
+            let clean_route = snap.last_route.replace(['|', '\n', '\r'], " ");
+            let clean_domain = snap.last_domain.replace(['|', '\n', '\r'], " ");
+            let payload = format!(
+                "{}|{}|{}|{}|{}|{}|{}",
+                snap.bytes_up,
+                snap.bytes_down,
+                snap.active_connections,
+                snap.total_connections,
+                snap.started_at_ms,
+                clean_route,
+                clean_domain,
+            );
+            throw_string(env, &payload)
+        })
+        .into_outcome()
+        .into_value()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_f1ndle_tgwsproxy_NativeProxy_nativeSetLogQuiet<'caller>(
+    _unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    quiet: jboolean,
+) {
+    let level = if quiet == JNI_TRUE { "off" } else { "info" };
+    if let Some(handle) = LOG_FILTER.get() {
+        let _ = handle.reload(EnvFilter::new(level));
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_f1ndle_tgwsproxy_NativeProxy_nativeRunCheck<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    class: JClass<'caller>,
+    args: JString<'caller>,
+) -> jstring {
+    unowned_env
+        .with_env(|env| -> jni::errors::Result<jstring> {
+            cache_native_class(env, &class);
+            let args_str: String = match args.try_to_string(env) {
+                Ok(s) => s,
+                Err(e) => {
+                    env.exception_clear();
+                    return throw_string(env, &format!("error\tconfig\t0\t0\tinvalid arguments: {e}"));
+                }
+            };
+            let result = run_check_tsv(&args_str);
+            throw_string(env, &result)
+        })
+        .into_outcome()
+        .into_value()
+}
+
 #[cfg(target_os = "android")]
 unsafe extern "C" {
     fn mallopt(param: i32, value: i32) -> i32;
@@ -232,6 +314,7 @@ fn start_proxy(args: &str) -> Result<(), String> {
     // below only ever sees a thread that is still doing something.
     if state.thread.as_ref().is_some_and(|t| t.is_finished()) {
         state.thread = None;
+        state.reset_notify = None;
         state.stopping = false;
     }
     if state.thread.is_some() {
@@ -258,6 +341,8 @@ fn start_proxy(args: &str) -> Result<(), String> {
     server::install_crypto_provider();
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let reset_notify = Arc::new(Notify::new());
+    let reset_notify_for_server = Arc::clone(&reset_notify);
 
     let thread = std::thread::Builder::new()
         .name("tg-ws-proxy".into())
@@ -314,9 +399,14 @@ fn start_proxy(args: &str) -> Result<(), String> {
                         }
                     }
                 };
-                server::run_with_listen(config, shutdown, |info| {
-                    emit_listening(&info.tg_link);
-                })
+                server::run_with_listen_and_reset(
+                    config,
+                    shutdown,
+                    Some(reset_notify_for_server),
+                    |info| {
+                        emit_listening(&info.tg_link);
+                    },
+                )
                 .await
             });
 
@@ -347,9 +437,67 @@ fn start_proxy(args: &str) -> Result<(), String> {
         .map_err(|e| format!("failed to spawn proxy thread: {e}"))?;
 
     state.shutdown = Some(shutdown_tx);
+    state.reset_notify = Some(reset_notify);
     state.thread = Some(thread);
     state.stopping = false;
     Ok(())
+}
+
+fn run_check_tsv(args: &str) -> String {
+    let mut config = match Config::try_from_cli_line(args) {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            let clean = e.replace(['\t', '\n', '\r'], " ");
+            return format!("error\tconfig\t0\t0\t{clean}");
+        }
+    };
+    server::install_crypto_provider();
+    let outbound = match config.outbound_connector() {
+        Ok(o) => o,
+        Err(e) => {
+            let clean = e.replace(['\t', '\n', '\r'], " ");
+            return format!("error\toutbound\t0\t0\t{clean}");
+        }
+    };
+
+    let rt = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => {
+            let clean = format!("{e}").replace(['\t', '\n', '\r'], " ");
+            return format!("error\truntime\t0\t0\t{clean}");
+        }
+    };
+
+    let entries = rt.block_on(async move {
+        if config.default_domains {
+            let fetched = default_domains::fetch_default_domains_with_outbound(&outbound).await;
+            config.cf_domains.extend(fetched);
+        }
+        check::run_check_entries_with_outbound(&config, &outbound).await
+    });
+
+    if entries.is_empty() {
+        return String::new();
+    }
+
+    let mut out = String::new();
+    for entry in entries {
+        let target = entry.target.replace(['\t', '\n', '\r'], " ");
+        let detail = entry.detail.replace(['\t', '\n', '\r'], " ");
+        let ok_flag = if entry.ok { 1 } else { 0 };
+        let latency = entry.latency_ms.unwrap_or(0);
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(&format!(
+            "{}\t{}\t{}\t{}\t{}",
+            entry.kind, target, ok_flag, latency, detail
+        ));
+    }
+    out
 }
 
 fn stop_proxy() {
@@ -360,6 +508,7 @@ fn stop_proxy() {
     if let Some(tx) = state.shutdown.take() {
         let _ = tx.send(true);
     }
+    state.reset_notify = None;
     // Deliberately no `join()`: this runs on the Android main thread, and the
     // worker's tail is a bounded runtime shutdown that may still be waiting on
     // a blocking task the OS has stalled (`getaddrinfo`) — an ANR is a much

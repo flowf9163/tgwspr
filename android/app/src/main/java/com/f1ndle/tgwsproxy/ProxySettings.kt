@@ -8,6 +8,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.security.SecureRandom
 
+enum class ProxyPreset(val id: String) {
+    MOBILE("mobile"),
+    WIFI("wifi"),
+    HARD_DPI("hard_dpi"),
+}
+
 data class ProxyConfigData(
     val autostart: Boolean = false,
     val connectionMode: String = "hybrid",
@@ -22,43 +28,100 @@ data class ProxyConfigData(
     val poolSize: Int = 1,
     val port: Int = 1443,
     val secret: String = "",
-    val quiet: Boolean = true,
+    val quiet: Boolean = false,
     val themeMode: String = "dark",
     val keepAliveEnabled: Boolean = false,
     val keepAliveMode: String = "auto",
     val keepAliveProtectTelegram: Boolean = true,
     val keepAliveDisablePhantom: Boolean = true,
     val keepAliveOomLock: Boolean = true,
+    val lanSharing: Boolean = false,
+    val autoReconnect: Boolean = true,
+    val frontingDomain: String = "",
+    val upstreamMtproto: String = "",
+    val outboundProxy: String = "",
 ) {
+    private fun quoteIfNeeded(raw: String): String {
+        val trimmed = raw.trim()
+        return if (trimmed.any { it.isWhitespace() || it == '"' || it == '\'' }) {
+            "\"${trimmed.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+        } else {
+            trimmed
+        }
+    }
+
     fun buildCliArgs(): String {
         val parts = mutableListOf<String>()
-        parts.add("--host")
-        parts.add("127.0.0.1")
-        parts.add("--link-ip")
-        parts.add("127.0.0.1")
+        if (lanSharing) {
+            parts.add("--host")
+            parts.add("0.0.0.0")
+            val lanIp = NetworkUtils.detectLocalIpv4()
+            if (lanIp != null) {
+                parts.add("--link-ip")
+                parts.add(lanIp)
+            }
+        } else {
+            parts.add("--host")
+            parts.add("127.0.0.1")
+            parts.add("--link-ip")
+            parts.add("127.0.0.1")
+        }
+
         parts.add("--port")
         parts.add(port.toString())
         parts.add("--pool-size")
         parts.add(poolSize.coerceIn(1, 16).toString())
 
+        val safeMode = when (connectionMode) {
+            "mtproto", "socks5", "hybrid" -> connectionMode
+            else -> "hybrid"
+        }
+        parts.add("--mode")
+        parts.add(safeMode)
+
+        if (!tcpFallback) {
+            parts.add("--no-tcp-fallback")
+        }
+
         if (secret.isNotBlank()) {
             parts.add("--secret")
-            parts.add(secret)
+            parts.add(quoteIfNeeded(secret))
         }
 
         if (faketlsDomain.isNotBlank()) {
             parts.add("--listen-faketls-domain")
-            parts.add(faketlsDomain.trim())
+            parts.add(quoteIfNeeded(faketlsDomain))
         }
 
         if (customDomain.isNotBlank()) {
             parts.add("--cf-domain")
-            parts.add(customDomain.trim())
+            parts.add(quoteIfNeeded(customDomain))
         }
 
         if (workerDomain.isNotBlank()) {
             parts.add("--cf-worker-domain")
-            parts.add(workerDomain.trim())
+            parts.add(quoteIfNeeded(workerDomain))
+        }
+
+        if (frontingDomain.isNotBlank()) {
+            parts.add("--fronting-domain")
+            parts.add(quoteIfNeeded(frontingDomain))
+            // Domain fronting only engages on direct DC connections when --dc-ip is present.
+            parts.add("--dc-ip")
+            parts.add("2:149.154.167.220")
+            parts.add("--dc-ip")
+            parts.add("4:149.154.167.220")
+        }
+
+        val normalizedUpstream = NetworkUtils.normalizeMtprotoProxyList(upstreamMtproto)
+        if (normalizedUpstream.isNotBlank()) {
+            parts.add("--mtproto-proxy")
+            parts.add(quoteIfNeeded(normalizedUpstream))
+        }
+
+        if (outboundProxy.isNotBlank()) {
+            parts.add("--outbound-proxy")
+            parts.add(quoteIfNeeded(outboundProxy))
         }
 
         if (defaultDomains) {
@@ -84,22 +147,41 @@ data class ProxyConfigData(
         return parts.joinToString(" ")
     }
 
-    val expectedTgLink: String
-        get() {
-            val linkSecret = if (faketlsDomain.isNotBlank()) {
-                val domainHex = faketlsDomain.trim().toByteArray(Charsets.UTF_8).joinToString("") { "%02x".format(it) }
-                val cleanSecret = secret.removePrefix("dd").removePrefix("ee")
-                "ee$cleanSecret$domainHex"
-            } else if (secret.startsWith("dd") || secret.startsWith("ee")) {
-                secret
-            } else {
-                "dd$secret"
-            }
-            return "tg://proxy?server=127.0.0.1&port=$port&secret=$linkSecret"
+    fun expectedTgLinkForHost(host: String): String {
+        val linkSecret = if (faketlsDomain.isNotBlank()) {
+            val domainHex = faketlsDomain.trim().toByteArray(Charsets.UTF_8).joinToString("") { "%02x".format(it) }
+            val cleanSecret = secret.removePrefix("dd").removePrefix("ee")
+            "ee$cleanSecret$domainHex"
+        } else if (secret.startsWith("dd") || secret.startsWith("ee")) {
+            secret
+        } else {
+            "dd$secret"
         }
+        return "tg://proxy?server=$host&port=$port&secret=$linkSecret"
+    }
+
+    fun expectedSocks5LinkForHost(host: String): String =
+        "tg://socks?server=$host&port=$port"
+
+    val expectedTgLink: String
+        get() = expectedTgLinkForHost("127.0.0.1")
 
     val expectedSocks5Link: String
-        get() = "tg://socks?server=127.0.0.1&port=$port"
+        get() = expectedSocks5LinkForHost("127.0.0.1")
+
+    val activePreset: ProxyPreset?
+        get() = when {
+            cfNoTls && cfPriority && cfBalance && defaultDomains && tcpFallback &&
+                connectionMode == "hybrid" && poolSize == 2 && faketlsDomain == "google.com" -> ProxyPreset.MOBILE
+
+            !cfNoTls && !cfPriority && !cfBalance && defaultDomains && tcpFallback &&
+                connectionMode == "hybrid" && poolSize == 2 && faketlsDomain == "google.com" -> ProxyPreset.WIFI
+
+            cfNoTls && cfPriority && cfBalance && defaultDomains && !tcpFallback &&
+                connectionMode == "hybrid" && poolSize == 4 && faketlsDomain == "yandex.ru" -> ProxyPreset.HARD_DPI
+
+            else -> null
+        }
 }
 
 fun isPortAvailable(port: Int): Boolean {
@@ -148,11 +230,9 @@ class ProxySettingsRepository(context: Context) {
             prefs.contains(KEY_AUTOSTART)
 
         if (isExistingInstall) {
-            // Existing user upgrading: silently mark as dismissed so it never appears on updates
             prefs.edit { putBoolean(KEY_WELCOME_BANNER_DISMISSED, true) }
             return false
         }
-        // Brand new install: show welcome banner!
         return true
     }
 
@@ -182,14 +262,67 @@ class ProxySettingsRepository(context: Context) {
             poolSize = prefs.getInt(KEY_POOL_SIZE, 1),
             port = prefs.getInt(KEY_PORT, 1443),
             secret = secret,
-            quiet = prefs.getBoolean(KEY_QUIET, true),
+            quiet = prefs.getBoolean(KEY_QUIET, false),
             themeMode = prefs.getString(KEY_THEME_MODE, "dark") ?: "dark",
             keepAliveEnabled = prefs.getBoolean(KEY_KEEPALIVE_ENABLED, false),
             keepAliveMode = prefs.getString(KEY_KEEPALIVE_MODE, "auto") ?: "auto",
             keepAliveProtectTelegram = prefs.getBoolean(KEY_KEEPALIVE_PROTECT_TG, true),
             keepAliveDisablePhantom = prefs.getBoolean(KEY_KEEPALIVE_DISABLE_PHANTOM, true),
             keepAliveOomLock = prefs.getBoolean(KEY_KEEPALIVE_OOM_LOCK, true),
+            lanSharing = prefs.getBoolean(KEY_LAN_SHARING, false),
+            autoReconnect = prefs.getBoolean(KEY_AUTO_RECONNECT, true),
+            frontingDomain = prefs.getString(KEY_FRONTING_DOMAIN, "") ?: "",
+            upstreamMtproto = prefs.getString(KEY_UPSTREAM_MTPROTO, "") ?: "",
+            outboundProxy = prefs.getString(KEY_OUTBOUND_PROXY, "") ?: "",
         )
+    }
+
+    fun applyPreset(preset: ProxyPreset) {
+        val next = when (preset) {
+            ProxyPreset.MOBILE -> _config.value.copy(
+                connectionMode = "hybrid",
+                cfNoTls = true,
+                cfPriority = true,
+                cfBalance = true,
+                defaultDomains = true,
+                tcpFallback = true,
+                poolSize = 2,
+                faketlsDomain = "google.com",
+            )
+
+            ProxyPreset.WIFI -> _config.value.copy(
+                connectionMode = "hybrid",
+                cfNoTls = false,
+                cfPriority = false,
+                cfBalance = false,
+                defaultDomains = true,
+                tcpFallback = true,
+                poolSize = 2,
+                faketlsDomain = "google.com",
+            )
+
+            ProxyPreset.HARD_DPI -> _config.value.copy(
+                connectionMode = "hybrid",
+                cfNoTls = true,
+                cfPriority = true,
+                cfBalance = true,
+                defaultDomains = true,
+                tcpFallback = false,
+                poolSize = 4,
+                faketlsDomain = "yandex.ru",
+            )
+        }
+        prefs.edit {
+            putString(KEY_CONNECTION_MODE, next.connectionMode)
+            putBoolean(KEY_CF_NO_TLS, next.cfNoTls)
+            putBoolean(KEY_CF_PRIORITY, next.cfPriority)
+            putBoolean(KEY_CF_BALANCE, next.cfBalance)
+            putBoolean(KEY_DEFAULT_DOMAINS, next.defaultDomains)
+            putBoolean(KEY_TCP_FALLBACK, next.tcpFallback)
+            putInt(KEY_POOL_SIZE, next.poolSize)
+            putString(KEY_FAKETLS_DOMAIN, next.faketlsDomain)
+        }
+        _config.value = next
     }
 
     fun updateConnectionMode(value: String) {
@@ -299,6 +432,31 @@ class ProxySettingsRepository(context: Context) {
         _config.value = _config.value.copy(themeMode = value)
     }
 
+    fun updateLanSharing(value: Boolean) {
+        prefs.edit { putBoolean(KEY_LAN_SHARING, value) }
+        _config.value = _config.value.copy(lanSharing = value)
+    }
+
+    fun updateAutoReconnect(value: Boolean) {
+        prefs.edit { putBoolean(KEY_AUTO_RECONNECT, value) }
+        _config.value = _config.value.copy(autoReconnect = value)
+    }
+
+    fun updateFrontingDomain(value: String) {
+        prefs.edit { putString(KEY_FRONTING_DOMAIN, value) }
+        _config.value = _config.value.copy(frontingDomain = value)
+    }
+
+    fun updateUpstreamMtproto(value: String) {
+        prefs.edit { putString(KEY_UPSTREAM_MTPROTO, value) }
+        _config.value = _config.value.copy(upstreamMtproto = value)
+    }
+
+    fun updateOutboundProxy(value: String) {
+        prefs.edit { putString(KEY_OUTBOUND_PROXY, value) }
+        _config.value = _config.value.copy(outboundProxy = value)
+    }
+
     companion object {
         const val PREFS_NAME = "tg_ws_proxy_settings"
         const val KEY_AUTOSTART = "autostart"
@@ -322,6 +480,11 @@ class ProxySettingsRepository(context: Context) {
         const val KEY_KEEPALIVE_DISABLE_PHANTOM = "keepalive_disable_phantom"
         const val KEY_KEEPALIVE_OOM_LOCK = "keepalive_oom_lock"
         const val KEY_WELCOME_BANNER_DISMISSED = "welcome_banner_dismissed"
+        const val KEY_LAN_SHARING = "lan_sharing"
+        const val KEY_AUTO_RECONNECT = "auto_reconnect"
+        const val KEY_FRONTING_DOMAIN = "fronting_domain"
+        const val KEY_UPSTREAM_MTPROTO = "upstream_mtproto"
+        const val KEY_OUTBOUND_PROXY = "outbound_proxy"
 
         fun generateSecret(): String {
             val bytes = ByteArray(16)
@@ -338,6 +501,10 @@ class ProxySettingsRepository(context: Context) {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             return prefs.getBoolean(KEY_AUTOSTART, false)
         }
+
+        fun isAutoReconnectEnabled(context: Context): Boolean {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            return prefs.getBoolean(KEY_AUTO_RECONNECT, true)
+        }
     }
 }
-

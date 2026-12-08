@@ -193,6 +193,7 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
     val config by viewModel.config.collectAsStateWithLifecycle()
     val running by viewModel.running.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
+    val stats by viewModel.stats.collectAsStateWithLifecycle()
     val showLogsSheet by viewModel.showLogsSheet.collectAsStateWithLifecycle()
     val showDomainDialog by viewModel.showDomainDialog.collectAsStateWithLifecycle()
     val showThemeDialog by viewModel.showThemeDialog.collectAsStateWithLifecycle()
@@ -203,6 +204,14 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
     val showWorkerDialog by viewModel.showWorkerDialog.collectAsStateWithLifecycle()
     val showPoolDialog by viewModel.showPoolDialog.collectAsStateWithLifecycle()
     val showKeepAliveDialog by viewModel.showKeepAliveDialog.collectAsStateWithLifecycle()
+    val showDiagnosticsDialog by viewModel.showDiagnosticsDialog.collectAsStateWithLifecycle()
+    val isRunningDiagnostics by viewModel.isRunningDiagnostics.collectAsStateWithLifecycle()
+    val probeResults by viewModel.probeResults.collectAsStateWithLifecycle()
+    val showLanQrDialog by viewModel.showLanQrDialog.collectAsStateWithLifecycle()
+    val lanIp by viewModel.lanIp.collectAsStateWithLifecycle()
+    val showFrontingDialog by viewModel.showFrontingDialog.collectAsStateWithLifecycle()
+    val showUpstreamMtprotoDialog by viewModel.showUpstreamMtprotoDialog.collectAsStateWithLifecycle()
+    val showOutboundProxyDialog by viewModel.showOutboundProxyDialog.collectAsStateWithLifecycle()
     val showPortConflictDialog by viewModel.showPortConflictDialog.collectAsStateWithLifecycle()
     val conflictingPort by viewModel.conflictingPort.collectAsStateWithLifecycle()
     val suggestedPort by viewModel.suggestedPort.collectAsStateWithLifecycle()
@@ -387,15 +396,25 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column {
+                            val modeTag = when (config.connectionMode) {
+                                "socks5" -> "SOCKS5"
+                                "mtproto" -> "MTProto"
+                                else -> "MTProto + SOCKS5"
+                            }
                             Text(
-                                text = "MTProto",
+                                text = if (config.lanSharing) "$modeTag · LAN" else modeTag,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = colors.textMuted,
                                     fontSize = 11.sp,
                                 ),
                             )
+                            val addrText = if (config.lanSharing && lanIp != null) {
+                                "${lanIp}:${config.port}"
+                            } else {
+                                "127.0.0.1:${config.port}"
+                            }
                             Text(
-                                text = "127.0.0.1:${config.port}",
+                                text = addrText,
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     color = colors.textPrimary,
                                     fontFamily = FontFamily.Monospace,
@@ -410,16 +429,29 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                                     fontSize = 11.sp,
                                 ),
                             )
-                            val cfDisplay = if (config.customDomain.isNotBlank()) {
-                                config.customDomain
-                            } else {
-                                "f1ndle.biz"
+                            val cfDisplay = when {
+                                config.workerDomain.isNotBlank() -> config.workerDomain
+                                config.customDomain.isNotBlank() -> config.customDomain
+                                else -> "f1ndle.biz"
                             }
                             Text(
                                 text = cfDisplay,
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     color = colors.textPrimary,
                                 ),
+                            )
+                        }
+                    }
+
+                    androidx.compose.animation.AnimatedVisibility(visible = running) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Spacer(Modifier.height(10.dp))
+                            LiveTelemetryBlock(
+                                stats = stats,
+                                lanSharing = config.lanSharing,
+                                onReconnect = viewModel::reconnect,
+                                onOpenDiagnostics = viewModel::openDiagnosticsAndRun,
+                                onOpenLanQr = viewModel::openLanQrDialog,
                             )
                         }
                     }
@@ -543,6 +575,14 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
 
             Spacer(Modifier.height(24.dp))
 
+            // Quick Scenario Presets
+            PresetsSection(
+                activePreset = config.activePreset,
+                onSelectPreset = viewModel::applyPreset,
+            )
+
+            Spacer(Modifier.height(24.dp))
+
             // 1. Connection Parameters Section
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
@@ -605,6 +645,21 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                             checked = config.autostart,
                             onCheckedChange = viewModel::updateAutostart,
                         )
+
+                        SettingSwitchItem(
+                            title = stringResource(R.string.setting_lan_sharing_title),
+                            subtitle = stringResource(R.string.setting_lan_sharing_desc),
+                            checked = config.lanSharing,
+                            onCheckedChange = viewModel::updateLanSharing,
+                        )
+
+                        SettingClickableItem(
+                            title = stringResource(R.string.setting_lan_qr_title),
+                            subtitle = lanIp?.let { ip ->
+                                stringResource(R.string.setting_lan_qr_desc_ip, ip, config.port)
+                            } ?: stringResource(R.string.setting_lan_qr_desc_no_ip),
+                            onClick = viewModel::openLanQrDialog,
+                        )
                     }
                 }
             }
@@ -653,6 +708,13 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                             subtitle = stringResource(R.string.setting_tcp_fallback_desc),
                             checked = config.tcpFallback,
                             onCheckedChange = viewModel::updateTcpFallback,
+                        )
+
+                        SettingSwitchItem(
+                            title = stringResource(R.string.setting_auto_reconnect_title),
+                            subtitle = stringResource(R.string.setting_auto_reconnect_desc),
+                            checked = config.autoReconnect,
+                            onCheckedChange = viewModel::updateAutoReconnect,
                         )
                     }
                 }
@@ -721,6 +783,71 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                             title = stringResource(R.string.setting_pool_size_title),
                             subtitle = stringResource(R.string.setting_pool_size_desc, config.poolSize),
                             onClick = { viewModel.setShowPoolDialog(true) },
+                        )
+
+                        SettingClickableItem(
+                            title = stringResource(R.string.setting_diagnostics_title),
+                            subtitle = stringResource(R.string.setting_diagnostics_desc),
+                            onClick = viewModel::openDiagnosticsAndRun,
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(24.dp))
+
+            // 3b. Advanced Core Settings Section
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = stringResource(R.string.section_advanced),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = colors.accent,
+                        letterSpacing = 1.sp,
+                        fontSize = 12.sp,
+                    ),
+                    modifier = Modifier.padding(bottom = 12.dp, start = 4.dp),
+                )
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = colors.surface),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                    ) {
+                        SettingClickableItem(
+                            title = stringResource(R.string.setting_fronting_title),
+                            subtitle = if (config.frontingDomain.isNotBlank()) {
+                                "SNI: ${config.frontingDomain}"
+                            } else {
+                                stringResource(R.string.setting_fronting_desc_empty)
+                            },
+                            onClick = { viewModel.setShowFrontingDialog(true) },
+                        )
+
+                        SettingClickableItem(
+                            title = stringResource(R.string.setting_upstream_mtproto_title),
+                            subtitle = if (config.upstreamMtproto.isNotBlank()) {
+                                val count = config.upstreamMtproto.split(',').count { it.isNotBlank() }
+                                "Настроено узлов: $count"
+                            } else {
+                                stringResource(R.string.setting_upstream_mtproto_desc_empty)
+                            },
+                            onClick = { viewModel.setShowUpstreamMtprotoDialog(true) },
+                        )
+
+                        SettingClickableItem(
+                            title = stringResource(R.string.setting_outbound_proxy_title),
+                            subtitle = if (config.outboundProxy.isNotBlank()) {
+                                config.outboundProxy.replace(Regex("://[^@]+@"), "://***@")
+                            } else {
+                                stringResource(R.string.setting_outbound_proxy_desc_empty)
+                            },
+                            onClick = { viewModel.setShowOutboundProxyDialog(true) },
                         )
                     }
                 }
@@ -1797,7 +1924,7 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(450.dp)
+                    .height(500.dp)
                     .padding(16.dp),
             ) {
                 Row(
@@ -1812,11 +1939,56 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                             fontWeight = FontWeight.Bold,
                         ),
                     )
-                    Row {
-                        TextButton(onClick = viewModel::clearLogs) {
-                            Text(stringResource(R.string.clear_logs), color = colors.accent)
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        TextButton(
+                            onClick = { viewModel.copySanitizedLogs(updateViewModel.currentVersionName) },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
+                        ) {
+                            Text(stringResource(R.string.logs_copy), color = colors.accent, fontSize = 12.sp)
+                        }
+                        TextButton(
+                            onClick = { viewModel.shareSanitizedLogs(updateViewModel.currentVersionName) },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
+                        ) {
+                            Text(stringResource(R.string.logs_share), color = colors.accent, fontSize = 12.sp)
+                        }
+                        TextButton(
+                            onClick = viewModel::clearLogs,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
+                        ) {
+                            Text(stringResource(R.string.action_clear), color = colors.textSecondary, fontSize = 12.sp)
                         }
                     }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.background)
+                        .clickable { viewModel.updateQuiet(!config.quiet) }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.logs_recording_toggle),
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = colors.textPrimary,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                    )
+                    Switch(
+                        checked = !config.quiet,
+                        onCheckedChange = { enabled -> viewModel.updateQuiet(!enabled) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = if (colors.isDark) Color(0xFF1B2A4A) else Color.White,
+                            checkedTrackColor = colors.accent,
+                            uncheckedThumbColor = colors.switchUncheckedThumb,
+                            uncheckedTrackColor = colors.switchUncheckedTrack,
+                            uncheckedBorderColor = Color.Transparent,
+                        ),
+                    )
                 }
 
                 Spacer(Modifier.height(8.dp))
@@ -1836,24 +2008,83 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                         .background(colors.logBackground, RoundedCornerShape(12.dp))
                         .padding(10.dp),
                 ) {
-                    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-                        items(logs, key = { it.id }) { line ->
+                    if (logs.isEmpty()) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
                             Text(
-                                text = line.text,
+                                text = stringResource(R.string.logs_empty_hint),
                                 style = MaterialTheme.typography.bodySmall.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 12.sp,
-                                    color = colors.logTextColor,
+                                    color = colors.textMuted,
                                 ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 1.dp),
                             )
+                        }
+                    } else {
+                        LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                            items(logs, key = { it.id }) { line ->
+                                Text(
+                                    text = line.text,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 12.sp,
+                                        color = colors.logTextColor,
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 1.dp),
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showDiagnosticsDialog) {
+        DiagnosticsDialog(
+            isRunning = isRunningDiagnostics,
+            results = probeResults,
+            onRetry = viewModel::runDiagnostics,
+            onSelectDomain = viewModel::selectDomainFromDiagnostics,
+            onDismiss = { viewModel.setShowDiagnosticsDialog(false) },
+        )
+    }
+
+    if (showLanQrDialog) {
+        val copiedMsg = stringResource(R.string.lan_qr_link_copied)
+        LanQrDialog(
+            config = config,
+            lanIp = lanIp,
+            onRefreshIp = viewModel::refreshLanIp,
+            onCopyLink = { link -> viewModel.copyToClipboard("TG Proxy Link", link, copiedMsg) },
+            onDismiss = { viewModel.setShowLanQrDialog(false) },
+        )
+    }
+
+    if (showFrontingDialog) {
+        FrontingDomainDialog(
+            currentValue = config.frontingDomain,
+            onSave = viewModel::updateFrontingDomain,
+            onDismiss = { viewModel.setShowFrontingDialog(false) },
+        )
+    }
+
+    if (showUpstreamMtprotoDialog) {
+        UpstreamMtprotoDialog(
+            currentValue = config.upstreamMtproto,
+            onSave = viewModel::updateUpstreamMtproto,
+            onDismiss = { viewModel.setShowUpstreamMtprotoDialog(false) },
+        )
+    }
+
+    if (showOutboundProxyDialog) {
+        OutboundProxyDialog(
+            currentValue = config.outboundProxy,
+            onSave = viewModel::updateOutboundProxy,
+            onDismiss = { viewModel.setShowOutboundProxyDialog(false) },
+        )
     }
 }
 

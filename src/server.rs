@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::net::TcpListener;
-use tokio::sync::Semaphore;
+use tokio::sync::{Notify, Semaphore};
 use tracing::{error, info, warn};
 
 use crate::check;
@@ -20,6 +20,7 @@ use crate::limits::{auto_max_connections, soft_nofile_limit};
 use crate::pool::WsPool;
 use crate::proxy;
 use crate::runtime::Runtime;
+use crate::stats::STATS;
 
 /// Why [`run`] / [`run_with_listen`] stopped before serving, or failed to start.
 #[derive(Debug)]
@@ -92,8 +93,20 @@ pub async fn run(
 /// `on_listen` is how an embedder learns the real port (when `--port 0`) and
 /// the `tg://proxy` link without scraping log lines.
 pub async fn run_with_listen(
+    config: Config,
+    shutdown: impl Future<Output = ()> + Send,
+    on_listen: impl FnOnce(ListenInfo) + Send,
+) -> Result<(), RunError> {
+    run_with_listen_and_reset(config, shutdown, None, on_listen).await
+}
+
+/// [`run_with_listen`] plus an optional `reset_notify` signal that clears
+/// cooldowns, drains stale pooled sockets, and triggers a fresh pool warmup
+/// (e.g. when Android switches between Wi-Fi and cellular networks).
+pub async fn run_with_listen_and_reset(
     mut config: Config,
     shutdown: impl Future<Output = ()> + Send,
+    reset_notify: Option<Arc<Notify>>,
     on_listen: impl FnOnce(ListenInfo) + Send,
 ) -> Result<(), RunError> {
     install_crypto_provider();
@@ -219,6 +232,10 @@ pub async fn run_with_listen(
         env!("CARGO_PKG_VERSION")
     );
     info!("  Listening on   {}:{}", bind_host, listen_port);
+    info!("  Protocol mode: {}", config.mode.as_str());
+    if config.no_tcp_fallback {
+        info!("  TCP fallback:  disabled");
+    }
     info!("  Secret:        {}", secret);
     if let Some(domain) = config.listen_faketls_domain() {
         info!("  Inbound mode:   FakeTLS ee (SNI: {})", domain);
@@ -320,6 +337,8 @@ pub async fn run_with_listen(
     }
     info!("{}", "=".repeat(60));
 
+    STATS.reset_session();
+
     on_listen(ListenInfo {
         addr: bound_addr,
         tg_link,
@@ -342,13 +361,37 @@ pub async fn run_with_listen(
             pool_clone.warmup(&config_clone).await;
         });
     }
+    let (bg_stop_tx, bg_stop_rx) = tokio::sync::watch::channel(false);
     {
         let pool_clone = pool.clone();
+        let mut stop_rx = bg_stop_rx.clone();
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(45));
             loop {
-                interval.tick().await;
-                pool_clone.reap_stale().await;
+                tokio::select! {
+                    _ = interval.tick() => pool_clone.reap_stale().await,
+                    _ = stop_rx.changed() => break,
+                }
+            }
+        });
+    }
+    if let Some(notify) = reset_notify {
+        let pool_clone = pool.clone();
+        let config_clone = Arc::clone(&config);
+        let runtime_clone = Arc::clone(&runtime);
+        let mut stop_rx = bg_stop_rx;
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = notify.notified() => {
+                        proxy::reset_all_cooldowns();
+                        runtime_clone.deactivate_fronting();
+                        pool_clone.clear_all().await;
+                        info!("network reset: cleared cooldowns and connection pool");
+                        pool_clone.warmup(&config_clone).await;
+                    }
+                    _ = stop_rx.changed() => break,
+                }
             }
         });
     }
@@ -407,6 +450,8 @@ pub async fn run_with_listen(
         }
     }
 
+    let _ = bg_stop_tx.send(true);
+    STATS.mark_stopped();
     info!("proxy stopped");
     Ok(())
 }

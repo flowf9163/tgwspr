@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
         ProxyBridge.syncFromNative()
         updateViewModel.onResume()
         viewModel.refreshKeepAliveStatus()
+        viewModel.refreshLanIp()
     }
 }
 

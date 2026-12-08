@@ -37,7 +37,7 @@ jni = { version = "0.22", default-features = false }
 # `sync` for the shutdown `watch` channel, `rt-multi-thread` for
 # `Builder::new_multi_thread`, `net` + `time` because `enable_all()` only
 # starts the drivers that are compiled in.
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "net", "time"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "net", "time"] }
 # `registry` because the reload layer is registered on a bare `Registry`;
 # `env-filter` and `fmt` for the layers themselves.
 tracing-subscriber = { version = "0.3", features = [

@@ -41,7 +41,8 @@ use tokio::task::JoinHandle;
 use tracing::{debug, info, warn};
 use tungstenite::Message;
 
-use crate::config::{Config, MtProtoProxy};
+use crate::config::{Config, MtProtoProxy, ProxyMode};
+use crate::stats::STATS;
 use crate::crypto::{
     AesCtr256, ConnectionCiphers, ProtoTag, build_connection_ciphers, generate_client_handshake,
     generate_relay_init, make_cipher, parse_handshake,
@@ -136,6 +137,12 @@ impl<K: Eq + Hash> CooldownMap<K> {
         }
     }
 
+    fn clear_all(&self) {
+        if let Some(entries) = self.entries.lock().unwrap().as_mut() {
+            entries.clear();
+        }
+    }
+
     /// Whether `key` is still inside its cooldown window.
     fn active<Q>(&self, key: &Q) -> bool
     where
@@ -171,6 +178,19 @@ static CF_WORKER_FAIL: CooldownMap<String> = CooldownMap::new();
 /// retry a doomed fronting attempt on every single connection; see
 /// `Config::fronting_fail_cooldown`.
 static FRONTING_FAIL: CooldownMap<(u32, bool)> = CooldownMap::new();
+
+/// Clear all failure cooldowns across every routing tier.
+///
+/// Called when the host switches network interfaces (e.g. Wi-Fi ↔ cellular)
+/// or when the user manually requests a reconnect, so previously unreachable
+/// routes are retried immediately instead of waiting out stale cooldowns.
+pub fn reset_all_cooldowns() {
+    WS_FAIL.clear_all();
+    IP_FAIL.clear_all();
+    UPSTREAM_FAIL.clear_all();
+    CF_WORKER_FAIL.clear_all();
+    FRONTING_FAIL.clear_all();
+}
 
 fn upstream_key(host: &str, port: u16) -> String {
     format!("{}:{}", host, port)
@@ -404,13 +424,22 @@ pub async fn handle_client_with_runtime(
     let label = peer;
     let _ = stream.set_nodelay(true);
 
-    // Auto-detect SOCKS5 inbound: check if first byte is 0x05 (SOCKS5 protocol version)
-    let mut peek_buf = [0u8; 1];
-    if let Ok(1) = stream.peek(&mut peek_buf).await {
-        if peek_buf[0] == 0x05 {
+    // Dispatch inbound protocol according to configured `--mode`.
+    match config.mode {
+        ProxyMode::Socks5 => {
             handle_socks5_stream(stream, peer, config, pool, runtime).await;
             return;
         }
+        ProxyMode::Hybrid => {
+            let mut peek_buf = [0u8; 1];
+            if let Ok(1) = stream.peek(&mut peek_buf).await
+                && peek_buf[0] == 0x05
+            {
+                handle_socks5_stream(stream, peer, config, pool, runtime).await;
+                return;
+            }
+        }
+        ProxyMode::Mtproto => {}
     }
 
     let secrets = config.normalized_secrets();
@@ -714,12 +743,10 @@ async fn select_upstream(route: &Route<'_>, target_ip: Option<&str>) -> Option<U
             return None;
         };
 
-        return Some(
-            route
-                .fallback_chain(fallback, reason, false)
-                .await
-                .unwrap_or_else(|| route.tcp_fallback(fallback, reason)),
-        );
+        if let Some(upstream) = route.fallback_chain(fallback, reason, false).await {
+            return Some(upstream);
+        }
+        return route.maybe_tcp_fallback(fallback, reason);
     };
 
     // ── CF priority — try both CF tiers before direct WS if enabled ──────
@@ -774,6 +801,7 @@ async fn select_upstream(route: &Route<'_>, target_ip: Option<&str>) -> Option<U
         )
         .await;
     if let Some(ws) = pooled {
+        STATS.record_route("Direct WS", target_ip);
         info!(
             "[{}] DC{}{} → pool hit via {}",
             route.label, route.dc, route.media, target_ip
@@ -798,15 +826,16 @@ async fn select_upstream(route: &Route<'_>, target_ip: Option<&str>) -> Option<U
         // The re-probe above was the last thing left to try: every other tier
         // already failed on the way in, and nothing since then can have
         // revived them.
-        return Some(route.tcp_last_resort(target_ip, reason));
+        return route.maybe_tcp_last_resort(target_ip, reason);
     }
 
-    Some(
-        route
-            .fallback_chain(target_ip, reason, route.config.cf_priority)
-            .await
-            .unwrap_or_else(|| route.tcp_last_resort(target_ip, reason)),
-    )
+    if let Some(upstream) = route
+        .fallback_chain(target_ip, reason, route.config.cf_priority)
+        .await
+    {
+        return Some(upstream);
+    }
+    route.maybe_tcp_last_resort(target_ip, reason)
 }
 
 impl Route<'_> {
@@ -915,6 +944,7 @@ impl Route<'_> {
             .cf_get(CfTier::Worker, self.dc, self.is_media)
             .await
         {
+            STATS.record_route("CF Worker", &domain);
             info!(
                 "[{}] DC{}{} {} → CF Worker pool hit ({})",
                 self.label, self.dc, self.media, reason, domain
@@ -957,6 +987,7 @@ impl Route<'_> {
             match ws {
                 Some(ws) => {
                     CF_WORKER_FAIL.clear(worker_domain);
+                    STATS.record_route("CF Worker", worker_domain);
                     info!(
                         "[{}] DC{}{} {} → CF Worker connected ({})",
                         self.label, self.dc, self.media, reason, worker_domain
@@ -1013,11 +1044,18 @@ impl Route<'_> {
             &CF_BALANCE_COUNTER,
         );
 
+        let cf_route_label = if self.config.cf_no_tls {
+            "CF WS/80"
+        } else {
+            "CF TLS"
+        };
+
         if let Some((ws, domain)) = self
             .pool
             .cf_get(CfTier::Proxy, self.dc, self.is_media)
             .await
         {
+            STATS.record_route(cf_route_label, &domain);
             info!(
                 "[{}] DC{}{} {} → CF proxy pool hit ({})",
                 self.label, self.dc, self.media, reason, domain
@@ -1044,6 +1082,7 @@ impl Route<'_> {
         .await;
 
         if ws.is_some() {
+            STATS.record_route(cf_route_label, domain.as_deref().unwrap_or("cloudflare"));
             info!(
                 "[{}] DC{}{} {} → CF proxy connected",
                 self.label, self.dc, self.media, reason
@@ -1088,6 +1127,14 @@ impl Route<'_> {
             match conn {
                 Some(conn) => {
                     UPSTREAM_FAIL.clear(key.as_str());
+                    STATS.record_route(
+                        if conn.faketls {
+                            "Upstream FakeTLS"
+                        } else {
+                            "Upstream MTProto"
+                        },
+                        &key,
+                    );
                     info!(
                         "[{}] DC{}{} {} → upstream {} MTProto {}",
                         self.label,
@@ -1155,6 +1202,7 @@ impl Route<'_> {
         } else if attempt.ws.is_some() {
             WS_FAIL.clear(&(self.dc, self.is_media));
             IP_FAIL.clear(target_ip);
+            STATS.record_route("Direct WS", target_ip);
             info!(
                 "[{}] DC{}{} → WS connected via {}",
                 self.label, self.dc, self.media, target_ip
@@ -1251,6 +1299,7 @@ impl Route<'_> {
     fn on_fronting_success(&self, domain: &str) {
         FRONTING_FAIL.clear(&(self.dc, self.is_media));
         self.runtime.activate_fronting();
+        STATS.record_route("Fronting", domain);
         info!(
             "[{}] DC{}{} → fronting connected (SNI {})",
             self.label, self.dc, self.media, domain
@@ -1314,10 +1363,21 @@ impl Route<'_> {
     /// only reached after that override failed, and on the paths that get here
     /// it failed by timing out — the one signal that says the address itself
     /// is unreachable.
-    fn tcp_last_resort(&self, target_ip: &str, reason: &str) -> Upstream {
+    fn maybe_tcp_last_resort(&self, target_ip: &str, reason: &str) -> Option<Upstream> {
         let dst = self.runtime.fallback_ip(self.dc).unwrap_or(target_ip);
 
-        self.tcp_fallback(dst, reason)
+        self.maybe_tcp_fallback(dst, reason)
+    }
+
+    fn maybe_tcp_fallback(&self, dst: &str, reason: &str) -> Option<Upstream> {
+        if self.config.no_tcp_fallback {
+            info!(
+                "[{}] DC{}{} {} → TCP fallback disabled",
+                self.label, self.dc, self.media, reason
+            );
+            return None;
+        }
+        Some(self.tcp_fallback(dst, reason))
     }
 
     fn tcp_fallback(&self, dst: &str, reason: &str) -> Upstream {
@@ -1373,6 +1433,7 @@ async fn bridge_ws(reader: ClientReader, writer: ClientWriter, params: WsBridgeP
     // Split the WebSocket stream into sink (send) and source (recv).
     let (mut ws_sink, mut ws_source) = ws.split();
 
+    let _conn_guard = STATS.enter_connection();
     let start = Instant::now();
     let bytes_up = Arc::new(StdMutex::new(0));
     let mut bytes_down = 0;
@@ -1386,6 +1447,7 @@ async fn bridge_ws(reader: ClientReader, writer: ClientWriter, params: WsBridgeP
                 warn!("[{}] failed to send relay init: {}", label, e);
                 return;
             }
+            bytes.add(relay_init.len());
 
             let mut reader = reader;
             let mut buf = vec![0u8; CLIENT_READ_BUF_SIZE];
@@ -1467,7 +1529,9 @@ async fn bridge_ws(reader: ClientReader, writer: ClientWriter, params: WsBridgeP
                 break;
             }
 
-            bytes_down += data.len() as u64;
+            let down_len = data.len() as u64;
+            bytes_down += down_len;
+            STATS.add_down(down_len);
         }
     };
 
@@ -1621,6 +1685,7 @@ async fn bridge_relay(reader: ClientReader, writer: ClientWriter, params: RelayP
         mut tg_dec,
     } = ciphers;
 
+    let _conn_guard = STATS.enter_connection();
     let start = Instant::now();
     let bytes_up = Arc::new(StdMutex::new(0));
     let mut bytes_down = 0;
@@ -1694,7 +1759,9 @@ async fn bridge_relay(reader: ClientReader, writer: ClientWriter, params: RelayP
                 break;
             }
 
-            bytes_down += n as u64;
+            let down_len = n as u64;
+            bytes_down += down_len;
+            STATS.add_down(down_len);
         }
     };
 
@@ -1759,6 +1826,9 @@ async fn bridge_tcp(
         warn!("[{}] TCP fallback: send relay init failed: {}", label, e);
         return;
     }
+    STATS.record_route("TCP Fallback", dst);
+    STATS.add_up(relay_init.len() as u64);
+    let _conn_guard = STATS.enter_connection();
 
     let ConnectionCiphers {
         mut clt_dec,
@@ -1813,7 +1883,9 @@ async fn bridge_tcp(
                 break;
             }
 
-            bytes_down += n as u64;
+            let down_len = n as u64;
+            bytes_down += down_len;
+            STATS.add_down(down_len);
         }
     };
 
@@ -1887,7 +1959,9 @@ impl UploadCounter {
     }
 
     fn add(&mut self, n: usize) {
-        self.bytes += n as u64;
+        let len = n as u64;
+        self.bytes += len;
+        STATS.add_up(len);
     }
 }
 
@@ -2001,6 +2075,7 @@ async fn bridge_socks5_ws(
     dc: u32,
     is_media: bool,
 ) {
+    let _conn_guard = STATS.enter_connection();
     let (mut ws_sink, mut ws_source) = ws.split();
     let start = Instant::now();
     let bytes_up = Arc::new(StdMutex::new(0));
@@ -2013,6 +2088,7 @@ async fn bridge_socks5_ws(
                 return;
             }
             *bytes_up.lock().unwrap() += 64;
+            STATS.add_up(64);
 
             let mut buf = vec![0u8; CLIENT_READ_BUF_SIZE];
             loop {
@@ -2023,7 +2099,9 @@ async fn bridge_socks5_ws(
                 if ws_sink.send(Message::Binary(buf[..n].to_vec())).await.is_err() {
                     break;
                 }
-                *bytes_up.lock().unwrap() += n as u64;
+                let len = n as u64;
+                *bytes_up.lock().unwrap() += len;
+                STATS.add_up(len);
             }
         }
     });
@@ -2045,6 +2123,7 @@ async fn bridge_socks5_ws(
                 }
 
                 *bytes_down.lock().unwrap() += len;
+                STATS.add_down(len);
             }
         }
     };
@@ -2188,46 +2267,144 @@ async fn handle_socks5_stream(
         target_port
     );
 
-    // 6. Connect via CF WebSocket
-    let cf_domains = &config.cf_domains;
-    let ws_stream = if let Some((ws, domain)) = pool.cf_get(crate::pool::CfTier::Proxy, dc, is_media).await {
-        debug!("[{}] SOCKS5 DC{}{} → CF proxy pool hit ({})", label, dc, media_tag(is_media), domain);
-        Some(ws)
-    } else {
-        let (ws, _, _) = connect_cf_ws_for_dc_with_outbound_ordered(
-            dc,
-            cf_domains,
-            is_media,
-            config.skip_tls_verify,
-            timeouts.cf_connect,
-            runtime.outbound(),
-            0,
-            config.cf_no_tls,
-        )
-        .await;
-        ws
-    };
+    // 6. Connect via CF Worker (if configured) or CF WebSocket proxy
+    let mut ws_stream: Option<TgWsStream> = None;
+
+    let worker_domains = config.cf_worker_domains();
+    if !worker_domains.is_empty() {
+        let dst = runtime
+            .fallback_ip(dc)
+            .map(str::to_string)
+            .or_else(|| target_ip_opt.map(|ip| ip.to_string()))
+            .unwrap_or_else(|| "149.154.167.51".to_string());
+        if let Some((ws, domain)) = pool.cf_get(CfTier::Worker, dc, is_media).await {
+            STATS.record_route("CF Worker (SOCKS5)", &domain);
+            debug!("[{}] SOCKS5 DC{}{} → CF Worker pool hit ({})", label, dc, media_tag(is_media), domain);
+            ws_stream = Some(ws);
+        } else {
+            let first_worker = balance_offset(
+                worker_domains,
+                config.cf_balance,
+                &CF_WORKER_BALANCE_COUNTER,
+            );
+            for worker_domain in domain_order(worker_domains, first_worker) {
+                if CF_WORKER_FAIL.active(worker_domain) {
+                    continue;
+                }
+                if let Some(ws) = connect_cf_worker_ws_for_dc_with_outbound(
+                    worker_domain,
+                    &dst,
+                    dc,
+                    is_media,
+                    config.skip_tls_verify,
+                    timeouts.cf_connect,
+                    runtime.outbound(),
+                )
+                .await
+                {
+                    CF_WORKER_FAIL.clear(worker_domain);
+                    STATS.record_route("CF Worker (SOCKS5)", worker_domain);
+                    ws_stream = Some(ws);
+                    break;
+                } else {
+                    CF_WORKER_FAIL.set(worker_domain.to_string(), timeouts.cf_fail_cooldown);
+                }
+            }
+        }
+    }
+
+    if ws_stream.is_none() && !config.cf_domains.is_empty() {
+        let cf_domains = &config.cf_domains;
+        let route_label = if config.cf_no_tls {
+            "CF WS/80 (SOCKS5)"
+        } else {
+            "CF TLS (SOCKS5)"
+        };
+        if let Some((ws, domain)) = pool.cf_get(CfTier::Proxy, dc, is_media).await {
+            STATS.record_route(route_label, &domain);
+            debug!("[{}] SOCKS5 DC{}{} → CF proxy pool hit ({})", label, dc, media_tag(is_media), domain);
+            ws_stream = Some(ws);
+        } else {
+            let first_domain = balance_offset(cf_domains, config.cf_balance, &CF_BALANCE_COUNTER);
+            let (ws, domain, _) = connect_cf_ws_for_dc_with_outbound_ordered(
+                dc,
+                cf_domains,
+                is_media,
+                config.skip_tls_verify,
+                timeouts.cf_connect,
+                runtime.outbound(),
+                first_domain,
+                config.cf_no_tls,
+            )
+            .await;
+            if ws.is_some() {
+                STATS.record_route(route_label, domain.as_deref().unwrap_or("cloudflare"));
+            }
+            ws_stream = ws;
+        }
+    }
 
     let (reader, writer) = stream.into_split();
 
     if let Some(ws) = ws_stream {
         info!("[{}] SOCKS5 DC{}{} → bridged via WebSocket", label, dc, media_tag(is_media));
         bridge_socks5_ws(reader, writer, ws, init, label, dc, is_media).await;
-    } else if let Some(ip) = target_ip_opt {
+    } else if !config.no_tcp_fallback
+        && let Some(ip) = target_ip_opt
+    {
         warn!(
             "[{}] SOCKS5 DC{}{} WS connect failed → falling back to direct TCP to {}:{}",
             label, dc, media_tag(is_media), ip, target_port
         );
-        if let Ok(mut target_stream) = TcpStream::connect((ip, target_port)).await {
-            let _ = target_stream.write_all(&init).await;
+        let dst_str = ip.to_string();
+        if let Ok(mut target_stream) = runtime
+            .outbound()
+            .connect(&dst_str, target_port, timeouts.tcp_fallback)
+            .await
+        {
+            if target_stream.write_all(&init).await.is_err() {
+                return;
+            }
+            STATS.record_route("TCP Fallback (SOCKS5)", &dst_str);
+            STATS.add_up(init.len() as u64);
+            let _conn_guard = STATS.enter_connection();
+
             let (mut tr, mut tw) = target_stream.into_split();
             let mut r = reader;
             let mut w = writer;
-            let _ = tokio::join!(
-                tokio::io::copy(&mut r, &mut tw),
-                tokio::io::copy(&mut tr, &mut w),
-            );
+            let up = async move {
+                let mut buf = vec![0u8; CLIENT_READ_BUF_SIZE];
+                loop {
+                    let n = match tokio::time::timeout(BRIDGE_INACTIVITY_TIMEOUT, r.read(&mut buf)).await {
+                        Ok(Ok(0)) | Ok(Err(_)) | Err(_) => break,
+                        Ok(Ok(n)) => n,
+                    };
+                    if tw.write_all(&buf[..n]).await.is_err() {
+                        break;
+                    }
+                    STATS.add_up(n as u64);
+                }
+            };
+            let down = async move {
+                let mut buf = vec![0u8; RELAY_BUF_SIZE];
+                loop {
+                    let n = match tokio::time::timeout(BRIDGE_INACTIVITY_TIMEOUT, tr.read(&mut buf)).await {
+                        Ok(Ok(0)) | Ok(Err(_)) | Err(_) => break,
+                        Ok(Ok(n)) => n,
+                    };
+                    if w.write_all(&buf[..n]).await.is_err() {
+                        break;
+                    }
+                    STATS.add_down(n as u64);
+                }
+            };
+            let _ = tokio::join!(up, down);
         }
+    } else if config.no_tcp_fallback {
+        info!(
+            "[{}] SOCKS5 DC{}{} WS connect failed → TCP fallback disabled",
+            label, dc, media_tag(is_media)
+        );
     }
 }
 

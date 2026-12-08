@@ -350,6 +350,15 @@ impl WsPool {
         debug!("WS pool warmup complete");
     }
 
+    /// Drop all idle pooled connections (both direct and Cloudflare).
+    ///
+    /// Called on network interface changes or explicit reconnect requests so
+    /// subsequent clients open fresh sockets instead of draining dead ones.
+    pub async fn clear_all(&self) {
+        self.idle.lock().await.clear();
+        self.cf_idle.lock().await.clear();
+    }
+
     /// Prune expired or remotely-closed connections from all idle buckets.
     ///
     /// Prevents idle sockets and TLS state from lingering when a DC is never

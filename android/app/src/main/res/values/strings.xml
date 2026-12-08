@@ -175,4 +175,80 @@
     <string name="port_conflict_title">Порт занят</string>
     <string name="port_conflict_desc">Локальный порт %1$d уже занят другим приложением или процессом. Переключить на свободный порт %2$d?</string>
     <string name="port_conflict_use_suggested">Использовать порт %1$d</string>
+
+    <!-- Живая статистика и уведомление -->
+    <string name="status_reconnecting">Переподключение…</string>
+    <string name="stats_waiting_short">ожидание трафика</string>
+    <string name="stats_route_waiting">Ожидание трафика…</string>
+    <string name="stats_upload">Отправлено</string>
+    <string name="stats_download">Получено</string>
+    <string name="stats_connections">Соединения</string>
+    <string name="action_reconnect">Переподключить</string>
+    <string name="action_diagnostics">Тест узлов</string>
+    <string name="action_lan_qr">QR-код LAN</string>
+    <string name="notification_action_reconnect">Переподкл.</string>
+    <string name="reconnect_manual_reason">Ручной сброс пула и переподключение</string>
+    <string name="reconnect_network_changed_reason">Смена сети (%1$s) → сброс пула и переподключение</string>
+
+    <!-- Пресеты -->
+    <string name="section_presets">БЫСТРЫЕ ПРЕСЕТЫ</string>
+    <string name="preset_mobile_title">Мобильный</string>
+    <string name="preset_mobile_desc">CF WS/80 + ротация</string>
+    <string name="preset_wifi_title">Wi-Fi / Дом</string>
+    <string name="preset_wifi_desc">Прямой WS + CF TLS</string>
+    <string name="preset_dpi_title">Жёсткий DPI</string>
+    <string name="preset_dpi_desc">WS/80, пул 4, без TCP</string>
+    <string name="preset_applied">Пресет применён</string>
+    <string name="preset_applied_restarting">Пресет применён · перезапуск прокси…</string>
+
+    <!-- Авто-реконнект и LAN -->
+    <string name="setting_auto_reconnect_title">Авто-переподключение</string>
+    <string name="setting_auto_reconnect_desc">Сбрасывать пул сокетов при смене Wi-Fi ↔ 4G/5G</string>
+    <string name="setting_lan_sharing_title">Доступ из локальной сети (LAN)</string>
+    <string name="setting_lan_sharing_desc">Слушать 0.0.0.0 для раздачи прокси на ПК и другие устройства по Wi-Fi</string>
+    <string name="setting_lan_qr_title">QR-код для других устройств</string>
+    <string name="setting_lan_qr_desc_ip">Адрес в сети: %1$s:%2$d · показать QR</string>
+    <string name="setting_lan_qr_desc_no_ip">Подключитесь к Wi-Fi, чтобы получить локальный IP</string>
+    <string name="lan_qr_dialog_title">Подключение по локальной сети</string>
+    <string name="lan_qr_no_ip_hint">Локальный Wi-Fi IP не обнаружен. Проверьте подключение к Wi-Fi или точке доступа и нажмите «Обновить».</string>
+    <string name="lan_qr_enable_warning">Включите «Доступ из локальной сети (LAN)», чтобы другие устройства смогли подключиться к этому IP.</string>
+    <string name="lan_qr_copy_link">Копировать ссылку</string>
+    <string name="lan_qr_link_copied">Ссылка прокси скопирована</string>
+    <string name="lan_qr_refresh_ip">Обновить IP</string>
+
+    <!-- Диагностика узлов -->
+    <string name="setting_diagnostics_title">Диагностика и пинг узлов</string>
+    <string name="setting_diagnostics_desc">Проверить доступность доменов CF, воркеров и резервных прокси</string>
+    <string name="diagnostics_dialog_title">Диагностика и пинг узлов</string>
+    <string name="diagnostics_running">Проверка узлов (DC2)… это займёт несколько секунд</string>
+    <string name="diagnostics_empty">Нет настроенных доменов или прокси для проверки. Включите «Проверенные CDN-домены» или укажите свой домен.</string>
+    <string name="diagnostics_retry">Проверить снова</string>
+    <string name="diagnostics_use_domain">Выбрать</string>
+    <string name="diagnostics_domain_selected">Выбран домен %1$s</string>
+    <string name="diagnostics_domain_selected_restarting">Выбран домен %1$s · перезапуск прокси…</string>
+    <string name="diagnostics_summary">Доступно: %1$d из %2$d</string>
+
+    <!-- Продвинутые настройки ядра -->
+    <string name="section_advanced">ПРОДВИНУТЫЕ НАСТРОЙКИ ЯДРА</string>
+    <string name="setting_fronting_title">Domain Fronting (подмена SNI)</string>
+    <string name="setting_fronting_desc_empty">Отключено (обход SNI-блокировок прямого WS)</string>
+    <string name="fronting_dialog_title">Domain Fronting (SNI)</string>
+    <string name="fronting_dialog_hint">Незаблокированный домен для подмены SNI при прямом подключении к DC (например: sprinthost.ru). Оставьте пустым для отключения:</string>
+    <string name="setting_upstream_mtproto_title">Резервные MTProto-прокси</string>
+    <string name="setting_upstream_mtproto_desc_empty">Не заданы (резерв, если Cloudflare недоступен)</string>
+    <string name="upstream_mtproto_dialog_title">Резервные MTProto-прокси</string>
+    <string name="upstream_mtproto_dialog_hint">Вставьте ссылку tg://proxy?… или формат HOST:PORT:SECRET (можно несколько через запятую или с новой строки):</string>
+    <string name="setting_outbound_proxy_title">Исходящий прокси (цепочка)</string>
+    <string name="setting_outbound_proxy_desc_empty">Напрямую (без внешнего SOCKS5 / HTTP прокси)</string>
+    <string name="outbound_proxy_dialog_title">Исходящий прокси</string>
+    <string name="outbound_proxy_dialog_hint">Проксировать весь исходящий трафик через внешний узел (например: socks5://127.0.0.1:1080 или http://user:pass@host:port):</string>
+    <string name="action_clear">Очистить</string>
+
+    <!-- Экспорт и управление логами -->
+    <string name="logs_copy">Копировать</string>
+    <string name="logs_share">Поделиться</string>
+    <string name="logs_copied_hint">Логи скопированы (секрет скрыт)</string>
+    <string name="logs_share_chooser">Отправить логи</string>
+    <string name="logs_recording_toggle">Запись логов</string>
+    <string name="logs_empty_hint">Логи появятся после запуска прокси и активности Telegram</string>
 </resources>

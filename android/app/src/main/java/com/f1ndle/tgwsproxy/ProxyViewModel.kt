@@ -7,10 +7,13 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class ProxyViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = ProxySettingsRepository(application)
@@ -19,6 +22,7 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
     val running = ProxyBridge.running
     val tgLink = ProxyBridge.tgLink
     val error = ProxyBridge.error
+    val stats = ProxyBridge.stats
 
     private val _logs = mutableStateListOf<LogLine>()
     val logs: List<LogLine> = _logs
@@ -56,6 +60,30 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
     private val _showKeepAliveDialog = MutableStateFlow(false)
     val showKeepAliveDialog: StateFlow<Boolean> = _showKeepAliveDialog.asStateFlow()
 
+    private val _showDiagnosticsDialog = MutableStateFlow(false)
+    val showDiagnosticsDialog: StateFlow<Boolean> = _showDiagnosticsDialog.asStateFlow()
+
+    private val _isRunningDiagnostics = MutableStateFlow(false)
+    val isRunningDiagnostics: StateFlow<Boolean> = _isRunningDiagnostics.asStateFlow()
+
+    private val _probeResults = MutableStateFlow<List<ProbeResult>>(emptyList())
+    val probeResults: StateFlow<List<ProbeResult>> = _probeResults.asStateFlow()
+
+    private val _showLanQrDialog = MutableStateFlow(false)
+    val showLanQrDialog: StateFlow<Boolean> = _showLanQrDialog.asStateFlow()
+
+    private val _lanIp = MutableStateFlow<String?>(null)
+    val lanIp: StateFlow<String?> = _lanIp.asStateFlow()
+
+    private val _showFrontingDialog = MutableStateFlow(false)
+    val showFrontingDialog: StateFlow<Boolean> = _showFrontingDialog.asStateFlow()
+
+    private val _showUpstreamMtprotoDialog = MutableStateFlow(false)
+    val showUpstreamMtprotoDialog: StateFlow<Boolean> = _showUpstreamMtprotoDialog.asStateFlow()
+
+    private val _showOutboundProxyDialog = MutableStateFlow(false)
+    val showOutboundProxyDialog: StateFlow<Boolean> = _showOutboundProxyDialog.asStateFlow()
+
     private val _keepAliveStatus = MutableStateFlow(com.f1ndle.tgwsproxy.keepalive.KeepAliveStatus())
     val keepAliveStatus: StateFlow<com.f1ndle.tgwsproxy.keepalive.KeepAliveStatus> = _keepAliveStatus.asStateFlow()
 
@@ -86,6 +114,7 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         ProxyBridge.syncFromNative()
+        refreshLanIp()
         com.f1ndle.tgwsproxy.keepalive.ShizukuHelper.init {
             refreshKeepAliveStatus()
         }
@@ -155,9 +184,37 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
         ProxyService.stop(getApplication())
     }
 
+    fun reconnect() {
+        onUserAction()
+        if (running.value) {
+            ProxyService.reconnect(getApplication())
+        }
+    }
+
+    private fun restartIfRunning() {
+        if (!running.value) return
+        viewModelScope.launch {
+            stop()
+            delay(250L)
+            start()
+        }
+    }
+
+    fun applyPreset(preset: ProxyPreset) {
+        onUserAction()
+        repository.applyPreset(preset)
+        val app = getApplication<Application>()
+        if (running.value) {
+            restartIfRunning()
+            ProxyBridge.reportMessage(app.getString(R.string.preset_applied_restarting))
+        } else {
+            ProxyBridge.reportMessage(app.getString(R.string.preset_applied))
+        }
+    }
+
     fun openLink() {
         onUserAction()
-        val link = tgLink.value ?: config.value.expectedTgLink
+        val link = config.value.expectedTgLink
         val intent = Intent(Intent.ACTION_VIEW, link.toUri()).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
@@ -182,10 +239,22 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateAutostart(enabled: Boolean) = repository.updateAutostart(enabled)
-    fun updateConnectionMode(mode: String) = repository.updateConnectionMode(mode)
+    fun updateConnectionMode(mode: String) {
+        repository.updateConnectionMode(mode)
+        if (running.value) {
+            restartIfRunning()
+        }
+    }
+
     fun updateCfPriority(enabled: Boolean) = repository.updateCfPriority(enabled)
     fun updateCfBalance(enabled: Boolean) = repository.updateCfBalance(enabled)
-    fun updateTcpFallback(enabled: Boolean) = repository.updateTcpFallback(enabled)
+    fun updateTcpFallback(enabled: Boolean) {
+        repository.updateTcpFallback(enabled)
+        if (running.value) {
+            restartIfRunning()
+        }
+    }
+
     fun updateDefaultDomains(enabled: Boolean) = repository.updateDefaultDomains(enabled)
     fun updateCustomDomain(domain: String) = repository.updateCustomDomain(domain)
     fun updateWorkerDomain(domain: String) = repository.updateWorkerDomain(domain)
@@ -193,19 +262,145 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
     fun updatePoolSize(size: Int) = repository.updatePoolSize(size)
     fun updateSecret(secret: String) = repository.updateSecret(secret)
     fun regenerateSecret(): String = repository.regenerateSecret()
+    fun updateAutoReconnect(enabled: Boolean) = repository.updateAutoReconnect(enabled)
 
-    fun copyToClipboard(label: String, text: String) {
-        val clipboard = getApplication<Application>().getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+    fun updateLanSharing(enabled: Boolean) {
+        repository.updateLanSharing(enabled)
+        refreshLanIp()
+        if (running.value) {
+            restartIfRunning()
+        }
+    }
+
+    fun updateFrontingDomain(domain: String) {
+        repository.updateFrontingDomain(domain)
+        if (running.value) {
+            restartIfRunning()
+        }
+    }
+
+    fun updateUpstreamMtproto(raw: String) {
+        val cleaned = raw.trim()
+        val normalized = if (cleaned.isEmpty()) "" else NetworkUtils.normalizeMtprotoProxyList(cleaned).ifBlank { cleaned }
+        repository.updateUpstreamMtproto(normalized)
+        if (running.value) {
+            restartIfRunning()
+        }
+    }
+
+    fun updateOutboundProxy(url: String) {
+        repository.updateOutboundProxy(url.trim())
+        if (running.value) {
+            restartIfRunning()
+        }
+    }
+
+    fun refreshLanIp() {
+        viewModelScope.launch {
+            _lanIp.value = withContext(Dispatchers.IO) {
+                NetworkUtils.detectLocalIpv4()
+            }
+        }
+    }
+
+    fun openLanQrDialog() {
+        refreshLanIp()
+        _showLanQrDialog.value = true
+    }
+
+    fun setShowLanQrDialog(show: Boolean) {
+        _showLanQrDialog.value = show
+    }
+
+    fun openDiagnosticsAndRun() {
+        _showDiagnosticsDialog.value = true
+        if (!_isRunningDiagnostics.value) {
+            runDiagnostics()
+        }
+    }
+
+    fun setShowDiagnosticsDialog(show: Boolean) {
+        _showDiagnosticsDialog.value = show
+    }
+
+    fun runDiagnostics() {
+        if (_isRunningDiagnostics.value) return
+        viewModelScope.launch {
+            _isRunningDiagnostics.value = true
+            _probeResults.value = emptyList()
+            val args = config.value.buildCliArgs()
+            val results = withContext(Dispatchers.IO) {
+                try {
+                    val raw = NativeProxy.nativeRunCheck(args).orEmpty()
+                    DiagnosticsParser.parseTsv(raw)
+                } catch (e: Throwable) {
+                    listOf(
+                        ProbeResult(
+                            kind = "error",
+                            target = "diagnostics",
+                            ok = false,
+                            latencyMs = null,
+                            detail = e.message ?: "Ошибка диагностики",
+                        ),
+                    )
+                }
+            }
+            _probeResults.value = results
+            _isRunningDiagnostics.value = false
+        }
+    }
+
+    fun selectDomainFromDiagnostics(domain: String) {
+        repository.updateCustomDomain(domain)
+        _showDiagnosticsDialog.value = false
+        val app = getApplication<Application>()
+        if (running.value) {
+            restartIfRunning()
+            ProxyBridge.reportMessage(app.getString(R.string.diagnostics_domain_selected_restarting, domain))
+        } else {
+            ProxyBridge.reportMessage(app.getString(R.string.diagnostics_domain_selected, domain))
+        }
+    }
+
+    fun copyToClipboard(label: String, text: String, message: String? = null) {
+        val app = getApplication<Application>()
+        val clipboard = app.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
         val clip = android.content.ClipData.newPlainText(label, text)
         clipboard?.setPrimaryClip(clip)
-        ProxyBridge.reportMessage(getApplication<Application>().getString(R.string.secret_copied_hint))
+        ProxyBridge.reportMessage(message ?: app.getString(R.string.secret_copied_hint))
     }
+
+    fun copySanitizedLogs(appVersion: String) {
+        val app = getApplication<Application>()
+        val report = NetworkUtils.sanitizeLogsForExport(_logs.toList(), config.value, appVersion)
+        copyToClipboard("TG WS Proxy Logs", report, app.getString(R.string.logs_copied_hint))
+    }
+
+    fun shareSanitizedLogs(appVersion: String) {
+        val app = getApplication<Application>()
+        val report = NetworkUtils.sanitizeLogsForExport(_logs.toList(), config.value, appVersion)
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "TG WS Proxy $appVersion Logs")
+            putExtra(Intent.EXTRA_TEXT, report)
+        }
+        val chooser = Intent.createChooser(sendIntent, app.getString(R.string.logs_share_chooser)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            app.startActivity(chooser)
+        } catch (_: Throwable) {
+            copySanitizedLogs(appVersion)
+        }
+    }
+
     fun updatePort(port: Int) {
         repository.updatePort(port)
         if (running.value) {
             ProxyBridge.reportMessage(getApplication<Application>().getString(R.string.port_changed_restart_hint))
         }
     }
+
     fun dismissPortConflictDialog() {
         _showPortConflictDialog.value = false
     }
@@ -218,7 +413,14 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateCfNoTls(noTls: Boolean) = repository.updateCfNoTls(noTls)
 
-    fun updateQuiet(quiet: Boolean) = repository.updateQuiet(quiet)
+    fun updateQuiet(quiet: Boolean) {
+        repository.updateQuiet(quiet)
+        try {
+            NativeProxy.nativeSetLogQuiet(quiet)
+        } catch (_: Throwable) {
+        }
+    }
+
     fun updateThemeMode(mode: String) = repository.updateThemeMode(mode)
 
     fun updateKeepAliveEnabled(enabled: Boolean) {
@@ -335,6 +537,18 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setShowPortDialog(show: Boolean) {
         _showPortDialog.value = show
+    }
+
+    fun setShowFrontingDialog(show: Boolean) {
+        _showFrontingDialog.value = show
+    }
+
+    fun setShowUpstreamMtprotoDialog(show: Boolean) {
+        _showUpstreamMtprotoDialog.value = show
+    }
+
+    fun setShowOutboundProxyDialog(show: Boolean) {
+        _showOutboundProxyDialog.value = show
     }
 
     fun clearLogs() {

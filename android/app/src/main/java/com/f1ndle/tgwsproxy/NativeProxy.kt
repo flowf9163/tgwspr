@@ -29,6 +29,18 @@ object NativeProxy {
     external fun nativeTrimMemory()
 
     @JvmStatic
+    external fun nativeResetConnections()
+
+    @JvmStatic
+    external fun nativeGetStats(): String?
+
+    @JvmStatic
+    external fun nativeSetLogQuiet(quiet: Boolean)
+
+    @JvmStatic
+    external fun nativeRunCheck(args: String): String?
+
+    @JvmStatic
     fun onNativeLog(line: String) {
         ProxyBridge.onLog(line)
     }

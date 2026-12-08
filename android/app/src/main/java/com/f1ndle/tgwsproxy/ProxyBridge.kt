@@ -7,6 +7,18 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+data class ProxyStatsData(
+    val bytesUp: Long = 0L,
+    val bytesDown: Long = 0L,
+    val activeConnections: Int = 0,
+    val totalConnections: Long = 0L,
+    val startedAtMs: Long = 0L,
+    val lastRoute: String = "",
+    val lastDomain: String = "",
+    val speedUpBps: Long = 0L,
+    val speedDownBps: Long = 0L,
+)
+
 /**
  * Process-wide state the service and the UI both read.
  *
@@ -36,11 +48,56 @@ object ProxyBridge {
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
+    private val _stats = MutableStateFlow(ProxyStatsData())
+    val stats: StateFlow<ProxyStatsData> = _stats.asStateFlow()
+
+    private var lastStatsSampleAtMs: Long = 0L
+
     fun setRunning(value: Boolean) {
         _running.value = value
         if (!value) {
             _tgLink.value = null
+            _stats.value = ProxyStatsData()
+            lastStatsSampleAtMs = 0L
         }
+    }
+
+    fun updateStatsFromNative(raw: String, nowMs: Long = System.currentTimeMillis()) {
+        val parts = raw.split('|')
+        if (parts.size < 7) return
+        val bytesUp = parts[0].toLongOrNull() ?: 0L
+        val bytesDown = parts[1].toLongOrNull() ?: 0L
+        val active = parts[2].toIntOrNull() ?: 0
+        val total = parts[3].toLongOrNull() ?: 0L
+        val startedAtMs = parts[4].toLongOrNull() ?: 0L
+        val route = parts[5].trim()
+        val domain = parts[6].trim()
+
+        val prev = _stats.value
+        val dtMs = if (lastStatsSampleAtMs > 0L) (nowMs - lastStatsSampleAtMs).coerceAtLeast(1L) else 0L
+        val speedUp = if (dtMs > 0L && bytesUp >= prev.bytesUp) {
+            ((bytesUp - prev.bytesUp) * 1000L) / dtMs
+        } else {
+            0L
+        }
+        val speedDown = if (dtMs > 0L && bytesDown >= prev.bytesDown) {
+            ((bytesDown - prev.bytesDown) * 1000L) / dtMs
+        } else {
+            0L
+        }
+        lastStatsSampleAtMs = nowMs
+
+        _stats.value = ProxyStatsData(
+            bytesUp = bytesUp,
+            bytesDown = bytesDown,
+            activeConnections = active,
+            totalConnections = total,
+            startedAtMs = startedAtMs,
+            lastRoute = route,
+            lastDomain = domain,
+            speedUpBps = speedUp,
+            speedDownBps = speedDown,
+        )
     }
 
     fun reportError(message: String) {

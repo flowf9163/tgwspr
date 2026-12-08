@@ -28,8 +28,10 @@
 //! fake TLS handshake response; a successful drain confirms both reachability
 //! and correct protocol support.
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
+use futures_util::{StreamExt, stream};
 use tokio::io::AsyncWriteExt;
 
 use crate::config::{Config, MtProtoProxy, default_dc_ip};
@@ -240,6 +242,116 @@ fn proxy_kind(proxy: &MtProtoProxy) -> &'static str {
         Some(0xdd) => "padded",
         _ => "plain",
     }
+}
+
+/// Structured result of a single connectivity probe, returned by
+/// [`run_check_entries_with_outbound`] for embedders such as the Android UI.
+#[derive(Clone, Debug)]
+pub struct ProbeEntry {
+    /// Target category: `"cf"`, `"worker"`, or `"mtproto"`.
+    pub kind: &'static str,
+    /// Domain or `host:port` tested.
+    pub target: String,
+    /// `true` when the probe succeeded end-to-end.
+    pub ok: bool,
+    /// Measured handshake latency in milliseconds when `ok` is `true`.
+    pub latency_ms: Option<u64>,
+    /// Human-readable status detail (latency or failure explanation).
+    pub detail: String,
+}
+
+impl ProbeStatus {
+    fn into_entry(self, kind: &'static str, target: String) -> ProbeEntry {
+        match self {
+            Self::Ok(d) => {
+                let ms = d.as_millis() as u64;
+                ProbeEntry {
+                    kind,
+                    target,
+                    ok: true,
+                    latency_ms: Some(ms),
+                    detail: format!("{ms}ms"),
+                }
+            }
+            Self::Fail(reason) => ProbeEntry {
+                kind,
+                target,
+                ok: false,
+                latency_ms: None,
+                detail: reason,
+            },
+        }
+    }
+}
+
+/// Run structured connectivity probes concurrently for all configured CF
+/// domains, Cloudflare Workers, and upstream MTProto proxies.
+///
+/// Unlike [`run_check_with_outbound`], this does not write to stdout and caps
+/// per-probe timeout so interactive UI diagnostics remain responsive.
+pub async fn run_check_entries_with_outbound(
+    config: &Config,
+    outbound: &OutboundConnector,
+) -> Vec<ProbeEntry> {
+    let cf_timeout = Duration::from_secs(config.cf_connect_timeout.clamp(2, 6));
+    let upstream_timeout = Duration::from_secs(config.upstream_connect_timeout.clamp(2, 5));
+    let skip_tls = config.skip_tls_verify;
+    let cf_no_tls = config.cf_no_tls;
+
+    // Deduplicate CF domains while preserving order.
+    let mut seen = HashSet::new();
+    let cf_domains: Vec<String> = config
+        .cf_domains
+        .iter()
+        .filter(|d| seen.insert((*d).clone()))
+        .cloned()
+        .collect();
+
+    let mut cf_entries: Vec<ProbeEntry> = stream::iter(cf_domains)
+        .map(|domain| async move {
+            let status = probe_cf_domain(&domain, skip_tls, cf_timeout, outbound, cf_no_tls).await;
+            status.into_entry("cf", domain)
+        })
+        .buffer_unordered(4)
+        .collect()
+        .await;
+
+    // Sort CF results: working domains first (fastest first), then failures.
+    cf_entries.sort_by(|a, b| match (a.ok, b.ok) {
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        (true, true) => a.latency_ms.cmp(&b.latency_ms),
+        (false, false) => a.target.cmp(&b.target),
+    });
+
+    let worker_domains: Vec<String> = config.cf_worker_domains().to_vec();
+    let worker_entries: Vec<ProbeEntry> = stream::iter(worker_domains)
+        .map(|domain| async move {
+            let status = probe_cf_worker(&domain, skip_tls, cf_timeout, outbound).await;
+            status.into_entry("worker", domain)
+        })
+        .buffer_unordered(2)
+        .collect()
+        .await;
+
+    let mtproto_proxies = config.mtproto_proxies.clone();
+    let mtproto_entries: Vec<ProbeEntry> = stream::iter(mtproto_proxies)
+        .map(|proxy| async move {
+            let target = format!("{}:{} ({})", proxy.host, proxy.port, proxy_kind(&proxy));
+            let status = probe_mtproto_proxy(&proxy, upstream_timeout, outbound).await;
+            status.into_entry("mtproto", target)
+        })
+        .buffer_unordered(4)
+        .collect()
+        .await;
+
+    let mut results = Vec::with_capacity(
+        worker_entries.len() + cf_entries.len() + mtproto_entries.len(),
+    );
+    results.extend(worker_entries);
+    results.extend(cf_entries);
+    results.extend(mtproto_entries);
+    results
 }
 
 // ─── Main entry point ─────────────────────────────────────────────────────────
