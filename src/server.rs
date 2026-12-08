@@ -110,6 +110,7 @@ pub async fn run_with_listen_and_reset(
     on_listen: impl FnOnce(ListenInfo) + Send,
 ) -> Result<(), RunError> {
     install_crypto_provider();
+    crate::ws_client::set_tls_fragmentation(config.tls_frag);
 
     let outbound = config
         .outbound_connector()
@@ -321,6 +322,22 @@ pub async fn run_with_listen_and_reset(
         info!("  Clean CF IP:    {}", cf_ip);
     }
 
+    if config.watchdog {
+        info!("  Watchdog:       enabled (auto-heal on stalled WS)");
+    }
+
+    if config.preconnect {
+        info!("  Preconnect:     enabled (warm CF DC2/DC4 pool)");
+    }
+
+    if config.prefer_ipv6 {
+        info!("  IPv6 priority:  enabled (AAAA first, IPv4 fallback)");
+    }
+
+    if config.tls_frag {
+        info!("  TLS fragment:   enabled (48-76B randomized ClientHello records)");
+    }
+
     if let Some(domain) = runtime.fronting_domain() {
         if dc_redirects.is_empty() {
             warn!(
@@ -395,6 +412,9 @@ pub async fn run_with_listen_and_reset(
         let config_clone = Arc::clone(&config);
         tokio::spawn(async move {
             pool_clone.warmup(&config_clone).await;
+            if config_clone.preconnect {
+                pool_clone.warmup_cf(&config_clone).await;
+            }
         });
     }
     let (bg_stop_tx, bg_stop_rx) = tokio::sync::watch::channel(false);
@@ -406,6 +426,37 @@ pub async fn run_with_listen_and_reset(
             loop {
                 tokio::select! {
                     _ = interval.tick() => pool_clone.reap_stale().await,
+                    _ = stop_rx.changed() => break,
+                }
+            }
+        });
+    }
+    if config.watchdog {
+        let pool_clone = pool.clone();
+        let config_clone = Arc::clone(&config);
+        let runtime_clone = Arc::clone(&runtime);
+        let mut stop_rx = bg_stop_rx.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(15));
+            // Skip immediate first tick at t=0.
+            interval.tick().await;
+            loop {
+                tokio::select! {
+                    _ = interval.tick() => {
+                        if let Some(fails) = STATS.take_watchdog_trigger(4) {
+                            proxy::reset_all_cooldowns();
+                            runtime_clone.deactivate_fronting();
+                            runtime_clone.outbound().clear_dns_cache();
+                            pool_clone.clear_all().await;
+                            warn!(
+                                "[watchdog] {} consecutive WS failures — auto-healed pool, cooldowns & DNS cache",
+                                fails
+                            );
+                            if config_clone.preconnect {
+                                pool_clone.warmup_cf(&config_clone).await;
+                            }
+                        }
+                    }
                     _ = stop_rx.changed() => break,
                 }
             }
@@ -426,6 +477,9 @@ pub async fn run_with_listen_and_reset(
                         pool_clone.clear_all().await;
                         info!("network reset: cleared cooldowns, DoH cache, and connection pool");
                         pool_clone.warmup(&config_clone).await;
+                        if config_clone.preconnect {
+                            pool_clone.warmup_cf(&config_clone).await;
+                        }
                     }
                     _ = stop_rx.changed() => break,
                 }

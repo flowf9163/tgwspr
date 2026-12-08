@@ -13,6 +13,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.util.concurrent.Executor
 
@@ -32,11 +33,13 @@ class ProxyTileService : TileService() {
         scope = newScope
 
         ProxyBridge.syncFromNative()
-        updateTileState(ProxyBridge.running.value)
+        updateTileState(ProxyBridge.running.value, ProxyBridge.stats.value)
 
         stateJob = newScope.launch {
-            ProxyBridge.running.collectLatest { running ->
-                updateTileState(running)
+            combine(ProxyBridge.running, ProxyBridge.stats) { running, stats ->
+                running to stats
+            }.collectLatest { (running, stats) ->
+                updateTileState(running, stats)
             }
         }
     }
@@ -53,32 +56,39 @@ class ProxyTileService : TileService() {
         val isRunning = ProxyBridge.running.value
         if (isRunning) {
             ProxyService.stop(this)
-            updateTileState(false)
+            updateTileState(false, ProxyStatsData())
         } else {
             val args = ProxySettingsRepository.getSavedArgs(this)
             ProxyService.start(this, args)
-            updateTileState(true)
+            updateTileState(true, ProxyBridge.stats.value)
         }
     }
 
-    private fun updateTileState(running: Boolean) {
+    private fun updateTileState(running: Boolean, stats: ProxyStatsData) {
         val tile = qsTile ?: return
         tile.state = if (running) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.icon = Icon.createWithResource(this, R.drawable.ic_notification)
         tile.label = getString(R.string.tile_name)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            tile.subtitle = if (running) {
-                getString(R.string.tile_active)
-            } else {
-                getString(R.string.tile_inactive)
+        val liveSubtitle = if (!running) {
+            getString(R.string.tile_inactive)
+        } else {
+            val route = stats.lastRoute.ifBlank { "" }
+            val domain = stats.lastDomain.ifBlank { "" }
+            val totalSpeed = stats.speedDownBps + stats.speedUpBps
+            when {
+                route.isNotBlank() && totalSpeed > 0L ->
+                    "$route · ${NetworkUtils.formatSpeed(totalSpeed)}"
+                route.isNotBlank() && domain.isNotBlank() ->
+                    "$route · $domain"
+                route.isNotBlank() -> route
+                else -> getString(R.string.tile_active)
             }
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            tile.subtitle = liveSubtitle
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            tile.stateDescription = if (running) {
-                getString(R.string.tile_active)
-            } else {
-                getString(R.string.tile_inactive)
-            }
+            tile.stateDescription = liveSubtitle
         }
         tile.contentDescription = if (running) {
             getString(R.string.press_to_stop)

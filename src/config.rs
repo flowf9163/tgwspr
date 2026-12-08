@@ -362,6 +362,26 @@ pub struct Config {
     #[arg(long = "domains-url", value_name = "URL", env = "TG_DOMAINS_URL")]
     pub domains_url: Option<String>,
 
+    /// Automatically detect stalled/broken WebSocket routes and self-heal by
+    /// resetting cooldowns, DoH cache, and pooled connections.
+    #[arg(long = "watchdog", env = "TG_WATCHDOG")]
+    pub watchdog: bool,
+
+    /// Pre-warm Cloudflare proxy WebSocket connections to DC2 and DC4 on
+    /// startup and after network switches for instant first-byte latency.
+    #[arg(long = "preconnect", env = "TG_PRECONNECT")]
+    pub preconnect: bool,
+
+    /// Prefer IPv6 (AAAA) addresses with fast IPv4 fallback (Happy Eyeballs
+    /// style) when resolving hostnames directly or via DoH.
+    #[arg(long = "prefer-ipv6", env = "TG_PREFER_IPV6")]
+    pub prefer_ipv6: bool,
+
+    /// Fragment outgoing TLS records into randomized small chunks (48–76 bytes)
+    /// to split the ClientHello SNI across multiple records against DPI.
+    #[arg(long = "tls-frag", env = "TG_TLS_FRAG")]
+    pub tls_frag: bool,
+
     // ── Timeout / cooldown knobs ─────────────────────────────────────────
     /// WebSocket connection timeout in seconds (normal path).
     #[arg(
@@ -866,7 +886,8 @@ impl Config {
             self.no_proxy.as_deref(),
             !self.no_outbound_proxy,
         )?
-        .with_doh(doh))
+        .with_doh(doh)
+        .with_prefer_ipv6(self.prefer_ipv6))
     }
 
     /// The address the TCP listener actually binds to.

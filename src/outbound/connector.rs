@@ -52,6 +52,7 @@ impl std::error::Error for OutboundError {}
 pub struct OutboundConnector {
     config: OutboundConfig,
     doh: Option<Arc<DohResolver>>,
+    prefer_ipv6: bool,
 }
 
 impl OutboundConnector {
@@ -62,6 +63,7 @@ impl OutboundConnector {
                 no_proxy: None,
             },
             doh: None,
+            prefer_ipv6: false,
         }
     }
 
@@ -73,6 +75,7 @@ impl OutboundConnector {
         Ok(Self {
             config: OutboundConfig::from_sources(outbound_proxy, no_proxy, use_env)?,
             doh: None,
+            prefer_ipv6: false,
         })
     }
 
@@ -80,6 +83,16 @@ impl OutboundConnector {
     pub fn with_doh(mut self, doh: Option<Arc<DohResolver>>) -> Self {
         self.doh = doh;
         self
+    }
+
+    /// Prefer IPv6 (AAAA) addresses with fast IPv4 fallback when dialing hostnames.
+    pub fn with_prefer_ipv6(mut self, prefer_ipv6: bool) -> Self {
+        self.prefer_ipv6 = prefer_ipv6;
+        self
+    }
+
+    pub fn prefer_ipv6(&self) -> bool {
+        self.prefer_ipv6
     }
 
     pub fn doh_summary(&self) -> Option<&str> {
@@ -103,11 +116,25 @@ impl OutboundConnector {
         timeout: Duration,
     ) -> Result<TcpStream, OutboundError> {
         let Some(proxy) = &self.config.proxy else {
-            return connect_direct(target_host, target_port, timeout, self.doh.as_deref()).await;
+            return connect_direct(
+                target_host,
+                target_port,
+                timeout,
+                self.doh.as_deref(),
+                self.prefer_ipv6,
+            )
+            .await;
         };
 
         if self.should_bypass(target_host, target_port) {
-            return connect_direct(target_host, target_port, timeout, self.doh.as_deref()).await;
+            return connect_direct(
+                target_host,
+                target_port,
+                timeout,
+                self.doh.as_deref(),
+                self.prefer_ipv6,
+            )
+            .await;
         }
 
         match tokio::time::timeout(timeout, connect_via_proxy(proxy, target_host, target_port))
@@ -134,8 +161,14 @@ async fn connect_direct(
     port: u16,
     timeout: Duration,
     doh: Option<&DohResolver>,
+    prefer_ipv6: bool,
 ) -> Result<TcpStream, OutboundError> {
-    match tokio::time::timeout(timeout, connect_tcp_with_doh(host, port, doh, timeout)).await {
+    match tokio::time::timeout(
+        timeout,
+        connect_tcp_with_doh(host, port, doh, prefer_ipv6, timeout),
+    )
+    .await
+    {
         Ok(result) => result.map_err(OutboundError::failed),
         Err(_) => Err(OutboundError::timed_out("TCP connect timed out")),
     }
@@ -145,21 +178,24 @@ async fn connect_tcp_with_doh(
     host: &str,
     port: u16,
     doh: Option<&DohResolver>,
+    prefer_ipv6: bool,
     timeout: Duration,
 ) -> Result<TcpStream, String> {
     if host.parse::<IpAddr>().is_err()
         && let Some(resolver) = doh
     {
         match resolver
-            .resolve_a(host, timeout.min(Duration::from_secs(4)))
+            .resolve_host(host, timeout.min(Duration::from_secs(4)), prefer_ipv6)
             .await
         {
             Ok(ips) => {
                 let mut last_err = None;
-                for ip in ips.into_iter().take(2) {
-                    match TcpStream::connect((ip, port)).await {
-                        Ok(stream) => return Ok(stream),
-                        Err(e) => last_err = Some(format!("TCP connect ({ip}): {e}")),
+                let per_attempt = Duration::from_secs(2).min(timeout);
+                for ip in ips.into_iter().take(3) {
+                    match tokio::time::timeout(per_attempt, TcpStream::connect((ip, port))).await {
+                        Ok(Ok(stream)) => return Ok(stream),
+                        Ok(Err(e)) => last_err = Some(format!("TCP connect ({ip}): {e}")),
+                        Err(_) => last_err = Some(format!("TCP connect ({ip}): timed out")),
                     }
                 }
                 if let Some(err) = last_err {
@@ -168,6 +204,24 @@ async fn connect_tcp_with_doh(
             }
             Err(e) => {
                 debug!("DoH resolve failed for {host}: {e}; falling back to system DNS");
+            }
+        }
+    }
+    if prefer_ipv6 && host.parse::<IpAddr>().is_err() {
+        if let Ok(addrs) = lookup_host((host, port)).await {
+            let mut list: Vec<std::net::SocketAddr> = addrs.collect();
+            list.sort_by_key(|a| if a.is_ipv6() { 0u8 } else { 1u8 });
+            let per_attempt = Duration::from_secs(2).min(timeout);
+            let mut last_err = None;
+            for addr in list.into_iter().take(3) {
+                match tokio::time::timeout(per_attempt, TcpStream::connect(addr)).await {
+                    Ok(Ok(stream)) => return Ok(stream),
+                    Ok(Err(e)) => last_err = Some(format!("TCP connect ({addr}): {e}")),
+                    Err(_) => last_err = Some(format!("TCP connect ({addr}): timed out")),
+                }
+            }
+            if let Some(err) = last_err {
+                return Err(err);
             }
         }
     }

@@ -44,6 +44,15 @@ data class ProxyConfigData(
     val outboundProxy: String = "",
     val cfIp: String = "",
     val dohMode: String = "off",
+    val watchdogEnabled: Boolean = true,
+    val preconnectEnabled: Boolean = true,
+    val preferIpv6: Boolean = false,
+    val tlsFragEnabled: Boolean = false,
+    val compactMode: Boolean = false,
+    val hideFromRecents: Boolean = false,
+    val disguiseMode: String = "default",
+    val updateChannel: String = "stable",
+    val activeProfileName: String = "",
 ) {
     private fun quoteIfNeeded(raw: String): String {
         val trimmed = raw.trim()
@@ -154,6 +163,22 @@ data class ProxyConfigData(
 
         if (cfBalance) {
             parts.add("--cf-balance")
+        }
+
+        if (watchdogEnabled) {
+            parts.add("--watchdog")
+        }
+
+        if (preconnectEnabled) {
+            parts.add("--preconnect")
+        }
+
+        if (preferIpv6) {
+            parts.add("--prefer-ipv6")
+        }
+
+        if (tlsFragEnabled) {
+            parts.add("--tls-frag")
         }
 
         if (quiet) {
@@ -298,6 +323,15 @@ class ProxySettingsRepository(context: Context) {
             outboundProxy = prefs.getString(KEY_OUTBOUND_PROXY, "") ?: "",
             cfIp = prefs.getString(KEY_CF_IP, "") ?: "",
             dohMode = prefs.getString(KEY_DOH_MODE, "off") ?: "off",
+            watchdogEnabled = prefs.getBoolean(KEY_WATCHDOG, true),
+            preconnectEnabled = prefs.getBoolean(KEY_PRECONNECT, true),
+            preferIpv6 = prefs.getBoolean(KEY_PREFER_IPV6, false),
+            tlsFragEnabled = prefs.getBoolean(KEY_TLS_FRAG, false),
+            compactMode = prefs.getBoolean(KEY_COMPACT_MODE, false),
+            hideFromRecents = prefs.getBoolean(KEY_HIDE_RECENTS, false),
+            disguiseMode = prefs.getString(KEY_DISGUISE_MODE, "default") ?: "default",
+            updateChannel = prefs.getString(KEY_UPDATE_CHANNEL, "stable") ?: "stable",
+            activeProfileName = prefs.getString(KEY_ACTIVE_PROFILE, "") ?: "",
         )
     }
 
@@ -345,8 +379,9 @@ class ProxySettingsRepository(context: Context) {
             putBoolean(KEY_TCP_FALLBACK, next.tcpFallback)
             putInt(KEY_POOL_SIZE, next.poolSize)
             putString(KEY_FAKETLS_DOMAIN, next.faketlsDomain)
+            putString(KEY_ACTIVE_PROFILE, "")
         }
-        _config.value = next
+        _config.value = next.copy(activeProfileName = "")
     }
 
     fun updateConnectionMode(value: String) {
@@ -501,6 +536,97 @@ class ProxySettingsRepository(context: Context) {
         _config.value = _config.value.copy(autoOpenTelegram = value)
     }
 
+    fun updateWatchdogEnabled(value: Boolean) {
+        prefs.edit { putBoolean(KEY_WATCHDOG, value) }
+        _config.value = _config.value.copy(watchdogEnabled = value)
+    }
+
+    fun updatePreconnectEnabled(value: Boolean) {
+        prefs.edit { putBoolean(KEY_PRECONNECT, value) }
+        _config.value = _config.value.copy(preconnectEnabled = value)
+    }
+
+    fun updatePreferIpv6(value: Boolean) {
+        prefs.edit { putBoolean(KEY_PREFER_IPV6, value) }
+        _config.value = _config.value.copy(preferIpv6 = value)
+    }
+
+    fun updateTlsFragEnabled(value: Boolean) {
+        prefs.edit { putBoolean(KEY_TLS_FRAG, value) }
+        _config.value = _config.value.copy(tlsFragEnabled = value)
+    }
+
+    fun updateCompactMode(value: Boolean) {
+        prefs.edit { putBoolean(KEY_COMPACT_MODE, value) }
+        _config.value = _config.value.copy(compactMode = value)
+    }
+
+    fun updateHideFromRecents(value: Boolean) {
+        prefs.edit { putBoolean(KEY_HIDE_RECENTS, value) }
+        _config.value = _config.value.copy(hideFromRecents = value)
+    }
+
+    fun updateDisguiseMode(value: String) {
+        prefs.edit { putString(KEY_DISGUISE_MODE, value) }
+        _config.value = _config.value.copy(disguiseMode = value)
+    }
+
+    fun updateUpdateChannel(value: String) {
+        val safe = if (value == "beta") "beta" else "stable"
+        prefs.edit { putString(KEY_UPDATE_CHANNEL, safe) }
+        _config.value = _config.value.copy(updateChannel = safe)
+    }
+
+    fun applyProfile(profile: SavedProfile) {
+        val next = _config.value.copy(
+            connectionMode = profile.connectionMode,
+            cfNoTls = profile.cfNoTls,
+            cfPriority = profile.cfPriority,
+            cfBalance = profile.cfBalance,
+            tcpFallback = profile.tcpFallback,
+            defaultDomains = profile.defaultDomains,
+            customDomain = profile.customDomain,
+            workerDomain = profile.workerDomain,
+            faketlsDomain = profile.faketlsDomain,
+            poolSize = profile.poolSize,
+            port = profile.port,
+            frontingDomain = profile.frontingDomain,
+            upstreamMtproto = profile.upstreamMtproto,
+            outboundProxy = profile.outboundProxy,
+            cfIp = profile.cfIp,
+            dohMode = profile.dohMode,
+            watchdogEnabled = profile.watchdogEnabled,
+            preconnectEnabled = profile.preconnectEnabled,
+            preferIpv6 = profile.preferIpv6,
+            tlsFragEnabled = profile.tlsFragEnabled,
+            activeProfileName = profile.name,
+        )
+        prefs.edit {
+            putString(KEY_CONNECTION_MODE, next.connectionMode)
+            putBoolean(KEY_CF_NO_TLS, next.cfNoTls)
+            putBoolean(KEY_CF_PRIORITY, next.cfPriority)
+            putBoolean(KEY_CF_BALANCE, next.cfBalance)
+            putBoolean(KEY_TCP_FALLBACK, next.tcpFallback)
+            putBoolean(KEY_DEFAULT_DOMAINS, next.defaultDomains)
+            putString(KEY_CUSTOM_DOMAIN, next.customDomain)
+            putString(KEY_WORKER_DOMAIN, next.workerDomain)
+            putString(KEY_FAKETLS_DOMAIN, next.faketlsDomain)
+            putInt(KEY_POOL_SIZE, next.poolSize)
+            putInt(KEY_PORT, next.port)
+            putString(KEY_FRONTING_DOMAIN, next.frontingDomain)
+            putString(KEY_UPSTREAM_MTPROTO, next.upstreamMtproto)
+            putString(KEY_OUTBOUND_PROXY, next.outboundProxy)
+            putString(KEY_CF_IP, next.cfIp)
+            putString(KEY_DOH_MODE, next.dohMode)
+            putBoolean(KEY_WATCHDOG, next.watchdogEnabled)
+            putBoolean(KEY_PRECONNECT, next.preconnectEnabled)
+            putBoolean(KEY_PREFER_IPV6, next.preferIpv6)
+            putBoolean(KEY_TLS_FRAG, next.tlsFragEnabled)
+            putString(KEY_ACTIVE_PROFILE, next.activeProfileName)
+        }
+        _config.value = next
+    }
+
     fun importConfig(imported: ImportedConfig) {
         val current = _config.value
         val next = current.copy(
@@ -570,6 +696,13 @@ class ProxySettingsRepository(context: Context) {
             putString(KEY_OUTBOUND_PROXY, defaults.outboundProxy)
             putString(KEY_CF_IP, defaults.cfIp)
             putString(KEY_DOH_MODE, defaults.dohMode)
+            putBoolean(KEY_WATCHDOG, defaults.watchdogEnabled)
+            putBoolean(KEY_PRECONNECT, defaults.preconnectEnabled)
+            putBoolean(KEY_PREFER_IPV6, defaults.preferIpv6)
+            putBoolean(KEY_TLS_FRAG, defaults.tlsFragEnabled)
+            putBoolean(KEY_COMPACT_MODE, defaults.compactMode)
+            putBoolean(KEY_HIDE_RECENTS, defaults.hideFromRecents)
+            putString(KEY_ACTIVE_PROFILE, "")
         }
         _config.value = defaults
     }
@@ -607,6 +740,20 @@ class ProxySettingsRepository(context: Context) {
         const val KEY_OUTBOUND_PROXY = "outbound_proxy"
         const val KEY_CF_IP = "cf_ip"
         const val KEY_DOH_MODE = "doh_mode"
+        const val KEY_WATCHDOG = "watchdog_enabled"
+        const val KEY_PRECONNECT = "preconnect_enabled"
+        const val KEY_PREFER_IPV6 = "prefer_ipv6"
+        const val KEY_TLS_FRAG = "tls_frag_enabled"
+        const val KEY_COMPACT_MODE = "compact_mode"
+        const val KEY_HIDE_RECENTS = "hide_from_recents"
+        const val KEY_DISGUISE_MODE = "disguise_mode"
+        const val KEY_UPDATE_CHANNEL = "update_channel"
+        const val KEY_ACTIVE_PROFILE = "active_profile_name"
+
+        fun getUpdateChannel(context: Context): String {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            return prefs.getString(KEY_UPDATE_CHANNEL, "stable") ?: "stable"
+        }
 
         fun generateSecret(): String {
             val bytes = ByteArray(16)

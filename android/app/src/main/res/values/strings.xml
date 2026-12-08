@@ -322,4 +322,113 @@
     <string name="battery_request_btn">Отключить оптимизацию батареи</string>
     <string name="battery_open_app_settings">Открыть свойства приложения</string>
     <string name="battery_oem_header">Рекомендации для %1$s:</string>
+
+    <!-- Навигация Главная | Настройки -->
+    <string name="nav_home">Главная</string>
+    <string name="nav_settings">Настройки</string>
+    <string name="settings_screen_title">Настройки</string>
+    <string name="settings_screen_subtitle">Параметры ядра, анти-DPI и интерфейса</string>
+    <string name="quick_tools_diagnostics">Диагностика</string>
+    <string name="quick_tools_scanner">CF Сканер</string>
+    <string name="quick_tools_history">История</string>
+    <string name="quick_tools_logs">Логи</string>
+
+    <!-- Ядро: Watchdog, Preconnect, IPv6, TLS Fragmentation -->
+    <string name="setting_watchdog_title">Watchdog (авто-самолечение)</string>
+    <string name="setting_watchdog_desc">Автоматический сброс пула и DoH-кэша при серии сбоев WS</string>
+    <string name="setting_preconnect_title">Умный прогрев (Preconnect)</string>
+    <string name="setting_preconnect_desc">Заранее открывать CF-соединения к DC2 и DC4 для быстрого старта</string>
+    <string name="setting_prefer_ipv6_title">Приоритет IPv6 (Happy Eyeballs)</string>
+    <string name="setting_prefer_ipv6_desc">Сначала пробовать AAAA (IPv6) с мгновенным откатом на IPv4</string>
+    <string name="setting_tls_frag_title">TLS-фрагментация SNI</string>
+    <string name="setting_tls_frag_desc">Рандомизированная нарезка ClientHello (48–76 Б) против ТСПУ</string>
+
+    <!-- Сканер CF IP и Тест скорости -->
+    <string name="setting_cf_scanner_title">Сканер чистых Cloudflare IP</string>
+    <string name="setting_cf_scanner_desc">Найти самые быстрые подсети CF без блокировок у оператора</string>
+    <string name="cf_scanner_title">Сканер чистых CF IP</string>
+    <string name="cf_scanner_running">Простукиваю 20+ подсетей Cloudflare (TLS+WS)…</string>
+    <string name="cf_scanner_empty">Нет результатов сканирования</string>
+    <string name="cf_scanner_apply_best">Выбрать лучший (%1$s · %2$d мс)</string>
+    <string name="cf_scanner_summary">Рабочих IP: %1$d из %2$d</string>
+    <string name="cf_scanner_rescan">Сканировать ещё раз</string>
+    <string name="cf_scanner_ip_applied">Применён чистый CF IP: %1$s</string>
+    <string name="cf_ip_open_scanner">Найти быстрый IP (Сканер)</string>
+    <string name="speed_test_btn">Тест скорости и шейпинга</string>
+    <string name="speed_test_running">Замеряю полосу Cloudflare (512 КБ)…</string>
+    <string name="speed_test_ok_header">Скорость: ~%1$d КБ/с · WS пинг %2$d мс</string>
+    <string name="speed_test_throttled_warn">Возможен шейпинг ТСПУ — попробуйте другой CF IP или порт 80</string>
+    <string name="speed_test_clean_ok">Шейпинг не обнаружен</string>
+
+    <!-- Пользовательские профили -->
+    <string name="section_profiles">ПРОФИЛИ И СЦЕНАРИИ</string>
+    <string name="setting_profiles_title">Пользовательские профили</string>
+    <string name="setting_profiles_desc_empty">Сохранить текущие настройки под своим именем</string>
+    <string name="setting_profiles_desc_count">Сохранено профилей: %1$d</string>
+    <string name="profiles_dialog_title">Пользовательские профили</string>
+    <string name="profiles_dialog_hint">Сохраните текущие параметры сети под именем (например, «Дом» или «МТС 4G») для переключения в 1 тап:</string>
+    <string name="profiles_name_placeholder">Название профиля</string>
+    <string name="profiles_empty">Пока нет сохранённых профилей</string>
+    <string name="profile_saved">Профиль «%1$s» сохранён</string>
+    <string name="profile_applied">Применён профиль «%1$s»</string>
+    <string name="profile_applied_restarting">Профиль «%1$s» · перезапуск прокси…</string>
+    <string name="action_delete">Удалить</string>
+    <string name="profiles_add_chip">+ Профиль</string>
+
+    <!-- История трафика и событий -->
+    <string name="setting_history_title">История трафика и событий</string>
+    <string name="setting_history_desc">Статистика за день / неделю / месяц и лента переключений</string>
+    <string name="history_dialog_title">История и статистика</string>
+    <string name="history_tab_traffic">Трафик</string>
+    <string name="history_tab_events">События</string>
+    <string name="history_today">Сегодня</string>
+    <string name="history_7d">7 дней</string>
+    <string name="history_30d">30 дней</string>
+    <string name="history_empty_traffic">Статистика появится после передачи трафика через прокси</string>
+    <string name="history_empty_events">Журнал событий пока пуст</string>
+    <string name="history_cleared">История трафика и событий очищена</string>
+
+    <!-- Внешний вид, AMOLED, приватность, маскировка -->
+    <string name="section_appearance">ВНЕШНИЙ ВИД И ПРИВАТНОСТЬ</string>
+    <string name="theme_amoled">AMOLED Чёрная</string>
+    <string name="setting_compact_mode_title">Компактный главный экран</string>
+    <string name="setting_compact_mode_desc">Уменьшить отступы и кнопку подключения на главной</string>
+    <string name="setting_hide_recents_title">Скрыть из недавних (FLAG_SECURE)</string>
+    <string name="setting_hide_recents_desc">Скрывает превью приложения в списке недавних и запрещает скриншоты</string>
+    <string name="setting_disguise_title">Маскировка иконки и имени</string>
+    <string name="disguise_mode_default">Обычная (TG WS Proxy)</string>
+    <string name="disguise_calc_name">Калькулятор</string>
+    <string name="disguise_notes_name">Заметки</string>
+    <string name="disguise_dialog_title">Маскировка приложения</string>
+    <string name="disguise_dialog_hint">Сменит иконку и название на рабочем столе (лаунчер обновится через 1–2 секунды):</string>
+    <string name="disguise_applied_hint">Иконка приложения обновлена (лаунчер может обновиться через пару секунд)</string>
+
+    <!-- Автоматизация (Tasker / MacroDroid / Bixby) и Ярлыки -->
+    <string name="setting_automation_title">Автоматизация (Tasker / MacroDroid)</string>
+    <string name="setting_automation_desc">Broadcast Intent API для автозапуска при открытии Telegram</string>
+    <string name="automation_dialog_title">Intent API автоматизации</string>
+    <string name="automation_dialog_hint">Нажмите на любое действие, чтобы скопировать его. Отправляйте Broadcast Intent на пакет com.f1ndle.tgwsproxy (удобно для правила «Открыл Telegram → Старт»):</string>
+    <string name="automation_action_start">Запустить прокси</string>
+    <string name="automation_action_stop">Остановить прокси</string>
+    <string name="automation_action_toggle">Переключить состояние (Вкл / Выкл)</string>
+    <string name="automation_action_reconnect">Переподключить каналы и сбросить кэш</string>
+    <string name="automation_action_profile">Сменить профиль (extra: profile = имя или mobile/wifi/hard_dpi)</string>
+    <string name="automation_action_copied">Intent-действие скопировано</string>
+
+    <string name="shortcut_toggle_short">Вкл / Выкл</string>
+    <string name="shortcut_toggle_long">Запустить или остановить прокси</string>
+    <string name="shortcut_reconnect_short">Переподкл.</string>
+    <string name="shortcut_reconnect_long">Переподключить маршруты</string>
+    <string name="shortcut_tg_short">Открыть TG</string>
+    <string name="shortcut_tg_long">Применить прокси в Telegram</string>
+    <string name="shortcut_diag_short">Диагностика</string>
+    <string name="shortcut_diag_long">Запустить проверку узлов</string>
+
+    <!-- Канал обновлений -->
+    <string name="setting_update_channel_title">Канал обновлений OTA</string>
+    <string name="update_channel_stable">Stable (стабильный)</string>
+    <string name="update_channel_stable_desc">Проверенные релизы с ota.f1ndle.biz/api/app.json</string>
+    <string name="update_channel_beta">Beta (тестовый)</string>
+    <string name="update_channel_beta_desc">Ранние сборки и новые функции (app-beta.json)</string>
+    <string name="update_channel_dialog_title">Канал обновлений</string>
 </resources>

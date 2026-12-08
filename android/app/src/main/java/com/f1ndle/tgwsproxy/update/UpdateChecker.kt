@@ -37,10 +37,14 @@ data class UpdateInfo(
 
 class UpdateChecker(private val context: Context) {
 
-    suspend fun checkForUpdate(installedVersionCode: Long): Result<UpdateInfo?> =
+    suspend fun checkForUpdate(
+        installedVersionCode: Long,
+        channel: String = "stable",
+    ): Result<UpdateInfo?> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val body = httpGet(API_URL)
+                val url = if (channel == "beta") API_BETA_URL else API_URL
+                val body = httpGet(url)
                 parseManifest(body, installedVersionCode)
             }
         }
@@ -340,6 +344,7 @@ class UpdateChecker(private val context: Context) {
     companion object {
         private const val UPDATE_HOST = "ota.f1ndle.biz"
         private const val API_URL = "https://ota.f1ndle.biz/api/app.json"
+        private const val API_BETA_URL = "https://ota.f1ndle.biz/api/app-beta.json"
         private const val MAX_MANIFEST_BYTES = 1024 * 1024
         private const val MAX_APK_BYTES = 200L * 1024 * 1024
     }

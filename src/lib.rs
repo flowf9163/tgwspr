@@ -9,6 +9,7 @@ pub mod outbound;
 pub mod pool;
 pub mod proxy;
 pub mod runtime;
+pub mod scanner;
 pub mod server;
 pub mod splitter;
 pub mod stats;

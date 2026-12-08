@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -26,7 +27,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        intent?.dataString?.let { viewModel.handleDeepLink(it) }
+        handleIncomingIntent(intent)
         setContent {
             val permissionLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestPermission(),
@@ -44,6 +45,15 @@ class MainActivity : ComponentActivity() {
             }
 
             val config by viewModel.config.collectAsStateWithLifecycle()
+
+            LaunchedEffect(config.hideFromRecents) {
+                if (config.hideFromRecents) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
+
             TgWsTheme(themeMode = config.themeMode) {
                 ProxyScreen(viewModel, updateViewModel)
                 UpdateDialogs(updateViewModel)
@@ -54,7 +64,24 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
         intent.dataString?.let { viewModel.handleDeepLink(it) }
+        when (intent.getStringExtra(EXTRA_SHORTCUT_ACTION)) {
+            SHORTCUT_TOGGLE -> viewModel.toggleRunning()
+            SHORTCUT_RECONNECT -> {
+                if (ProxyBridge.running.value || NativeProxy.nativeIsRunning()) {
+                    viewModel.reconnect()
+                } else {
+                    viewModel.start()
+                }
+            }
+            SHORTCUT_OPEN_TG -> viewModel.openLink()
+            SHORTCUT_DIAGNOSTICS -> viewModel.openDiagnosticsAndRun()
+        }
     }
 
     override fun onResume() {
@@ -64,6 +91,14 @@ class MainActivity : ComponentActivity() {
         viewModel.refreshKeepAliveStatus()
         viewModel.refreshLanIp()
         viewModel.refreshBatteryStatus()
+        viewModel.refreshHistory()
+    }
+
+    companion object {
+        const val EXTRA_SHORTCUT_ACTION = "shortcut_action"
+        const val SHORTCUT_TOGGLE = "toggle"
+        const val SHORTCUT_RECONNECT = "reconnect"
+        const val SHORTCUT_OPEN_TG = "open_tg"
+        const val SHORTCUT_DIAGNOSTICS = "diagnostics"
     }
 }
-

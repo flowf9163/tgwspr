@@ -5,10 +5,12 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,6 +38,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -70,9 +75,11 @@ import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.f1ndle.tgwsproxy.AppDisguiseHelper
 import com.f1ndle.tgwsproxy.ProxyViewModel
 import com.f1ndle.tgwsproxy.R
 import com.f1ndle.tgwsproxy.UpdateUiState
@@ -145,6 +152,28 @@ val LightAppColors = AppColors(
     isDark = false,
 )
 
+val AmoledAppColors = AppColors(
+    background = Color(0xFF000000),
+    surface = Color(0xFF0D0D12),
+    buttonBackground = Color(0xFF191922),
+    powerButtonInactive = Color(0xFF1C1C24),
+    powerButtonActive = Color(0xFF1F3358),
+    powerIconInactive = Color(0xFFC4C4CD),
+    powerIconActive = Color(0xFF5E9CFF),
+    accent = Color(0xFF5E9CFF),
+    statusRed = Color(0xFFE55755),
+    statusGreen = Color(0xFF4CAF50),
+    textPrimary = Color(0xFFFFFFFF),
+    textSecondary = Color(0xFF8E8E98),
+    textMuted = Color(0xFF666670),
+    updateBannerBackground = Color(0xFF12213B),
+    switchUncheckedTrack = Color(0xFF282832),
+    switchUncheckedThumb = Color(0xFF8E8E98),
+    logBackground = Color(0xFF000000),
+    logTextColor = Color(0xFFC0C0C8),
+    isDark = true,
+)
+
 val LocalAppColors = staticCompositionLocalOf { DarkAppColors }
 
 @Composable
@@ -153,12 +182,13 @@ fun TgWsTheme(
     content: @Composable () -> Unit,
 ) {
     val isSystemDark = isSystemInDarkTheme()
-    val isDark = when (themeMode) {
-        "light" -> false
-        "dark" -> true
-        else -> isSystemDark
+    val appColors = when (themeMode) {
+        "light" -> LightAppColors
+        "amoled" -> AmoledAppColors
+        "dark" -> DarkAppColors
+        else -> if (isSystemDark) DarkAppColors else LightAppColors
     }
-    val appColors = if (isDark) DarkAppColors else LightAppColors
+    val isDark = appColors.isDark
     val colorScheme = if (isDark) {
         darkColorScheme(
             primary = appColors.accent,
@@ -233,6 +263,22 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
     val latestNewsPost by viewModel.latestNewsPost.collectAsStateWithLifecycle()
     val showAllNewsDialog by viewModel.showAllNewsDialog.collectAsStateWithLifecycle()
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
+    val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
+    val serverNotice by viewModel.serverNotice.collectAsStateWithLifecycle()
+    val remoteCfIps by viewModel.remoteCfIps.collectAsStateWithLifecycle()
+    val savedProfiles by viewModel.savedProfiles.collectAsStateWithLifecycle()
+    val dailyTraffic by viewModel.dailyTraffic.collectAsStateWithLifecycle()
+    val eventLog by viewModel.eventLog.collectAsStateWithLifecycle()
+    val showProfilesDialog by viewModel.showProfilesDialog.collectAsStateWithLifecycle()
+    val showHistoryDialog by viewModel.showHistoryDialog.collectAsStateWithLifecycle()
+    val showAutomationDialog by viewModel.showAutomationDialog.collectAsStateWithLifecycle()
+    val showDisguiseDialog by viewModel.showDisguiseDialog.collectAsStateWithLifecycle()
+    val showUpdateChannelDialog by viewModel.showUpdateChannelDialog.collectAsStateWithLifecycle()
+    val showCfScannerDialog by viewModel.showCfScannerDialog.collectAsStateWithLifecycle()
+    val isScanningCfIps by viewModel.isScanningCfIps.collectAsStateWithLifecycle()
+    val cfScanResults by viewModel.cfScanResults.collectAsStateWithLifecycle()
+    val isRunningSpeedTest by viewModel.isRunningSpeedTest.collectAsStateWithLifecycle()
+    val speedTestReport by viewModel.speedTestReport.collectAsStateWithLifecycle()
 
     LaunchedEffect(floatingQuote) {
         if (floatingQuote != null) {
@@ -241,7 +287,8 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
         }
     }
 
-    val scrollState = rememberScrollState()
+    val homeScrollState = rememberScrollState()
+    val settingsScrollState = rememberScrollState()
 
     Scaffold(
         containerColor = colors.background,
@@ -262,836 +309,1195 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                 ),
             )
         },
+        bottomBar = {
+            NavigationBar(
+                containerColor = colors.surface,
+                contentColor = colors.textPrimary,
+            ) {
+                NavigationBarItem(
+                    selected = selectedTab == 0,
+                    onClick = { viewModel.selectTab(0) },
+                    icon = {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_nav_home),
+                            contentDescription = stringResource(R.string.nav_home),
+                            modifier = Modifier.size(22.dp),
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.nav_home),
+                            fontSize = 12.sp,
+                            fontWeight = if (selectedTab == 0) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                    },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = colors.accent,
+                        selectedTextColor = colors.accent,
+                        indicatorColor = colors.accent.copy(alpha = 0.14f),
+                        unselectedIconColor = colors.textSecondary,
+                        unselectedTextColor = colors.textSecondary,
+                    ),
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 1,
+                    onClick = { viewModel.selectTab(1) },
+                    icon = {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_nav_settings),
+                            contentDescription = stringResource(R.string.nav_settings),
+                            modifier = Modifier.size(22.dp),
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.nav_settings),
+                            fontSize = 12.sp,
+                            fontWeight = if (selectedTab == 1) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                    },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = colors.accent,
+                        selectedTextColor = colors.accent,
+                        indicatorColor = colors.accent.copy(alpha = 0.14f),
+                        unselectedIconColor = colors.textSecondary,
+                        unselectedTextColor = colors.textSecondary,
+                    ),
+                )
+            }
+        },
     ) { padding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 20.dp)
-                    .verticalScroll(scrollState),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-            // Header
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 24.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.app_name),
-                    style = MaterialTheme.typography.headlineMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = colors.textPrimary,
-                        fontSize = 30.sp,
-                    ),
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = stringResource(R.string.app_subtitle),
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        color = colors.textSecondary,
-                        fontSize = 14.sp,
-                    ),
-                )
-            }
-
-            // 1. Welcome Banner (Shown only for fresh downloads, never on updates)
-            if (showWelcomeBanner) {
-                WelcomeBanner(
-                    onJoinClick = viewModel::joinChannelFromBanner,
-                    onDismissClick = viewModel::dismissWelcomeBanner,
-                )
-                Spacer(Modifier.height(16.dp))
-            }
-
-            // 2. Proxy Tile (Dedicated Section & Card for Proxy On/Off and Control)
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = colors.surface),
-            ) {
+            if (selectedTab == 0) {
+                // ==================== TAB 0: ГЛАВНАЯ (ПОДКЛЮЧЕНИЕ) ====================
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(20.dp),
+                        .fillMaxSize()
+                        .padding(horizontal = 20.dp)
+                        .verticalScroll(homeScrollState),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    // Top Status Row
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(12.dp)
-                                    .clip(CircleShape)
-                                    .background(if (running) colors.statusGreen else colors.statusRed),
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Text(
-                                text = stringResource(if (running) R.string.status_running else R.string.status_stopped),
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colors.textPrimary,
-                                    fontSize = 20.sp,
-                                ),
-                            )
-                        }
-
-                        Text(
-                            text = ":${config.port}",
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                color = colors.textSecondary,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                        )
-                    }
-
-                    Spacer(Modifier.height(24.dp))
-
-                    // Big Central Power Button
-                    val animatedColor by animateColorAsState(
-                        targetValue = if (running) colors.powerButtonActive else colors.powerButtonInactive,
-                        label = "powerColor",
-                    )
-                    val buttonScale by animateFloatAsState(
-                        targetValue = if (running) 1.05f else 1.0f,
-                        label = "buttonScale",
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .size(108.dp)
-                            .scale(buttonScale)
-                            .clip(CircleShape)
-                            .background(animatedColor)
-                            .clickable { viewModel.toggleRunning() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_power),
-                            contentDescription = stringResource(if (running) R.string.stop else R.string.start),
-                            tint = if (running) colors.powerIconActive else colors.powerIconInactive,
-                            modifier = Modifier.size(52.dp),
-                        )
-                    }
-
-                    Spacer(Modifier.height(14.dp))
-
-                    Text(
-                        text = stringResource(if (running) R.string.press_to_stop else R.string.press_to_start),
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            color = colors.textSecondary,
-                            fontSize = 14.sp,
-                        ),
-                    )
-
-                    Spacer(Modifier.height(20.dp))
-
-                    // Connection parameters info row
-                    Row(
+                    // Header
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(colors.background)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                            .padding(bottom = if (config.compactMode) 12.dp else 20.dp),
                     ) {
-                        Column {
-                            val modeTag = when (config.connectionMode) {
-                                "socks5" -> "SOCKS5"
-                                "mtproto" -> "MTProto"
-                                else -> "MTProto + SOCKS5"
-                            }
-                            Text(
-                                text = if (config.lanSharing) "$modeTag · LAN" else modeTag,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = colors.textMuted,
-                                    fontSize = 11.sp,
-                                ),
-                            )
-                            val addrText = if (config.lanSharing && lanIp != null) {
-                                "${lanIp}:${config.port}"
-                            } else {
-                                "127.0.0.1:${config.port}"
-                            }
-                            Text(
-                                text = addrText,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    color = colors.textPrimary,
-                                    fontFamily = FontFamily.Monospace,
-                                ),
-                            )
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = "Cloudflare",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = colors.textMuted,
-                                    fontSize = 11.sp,
-                                ),
-                            )
-                            val cfDisplay = when {
-                                config.workerDomain.isNotBlank() -> config.workerDomain
-                                config.customDomain.isNotBlank() -> config.customDomain
-                                else -> "f1ndle.biz"
-                            }
-                            Text(
-                                text = cfDisplay,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    color = colors.textPrimary,
-                                ),
-                            )
-                        }
-                    }
-
-                    androidx.compose.animation.AnimatedVisibility(visible = running) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Spacer(Modifier.height(10.dp))
-                            LiveTelemetryBlock(
-                                stats = stats,
-                                speedHistory = speedHistory,
-                                lanSharing = config.lanSharing,
-                                onReconnect = viewModel::reconnect,
-                                onResetCounters = viewModel::resetTrafficCounters,
-                                onOpenDiagnostics = viewModel::openDiagnosticsAndRun,
-                                onOpenLanQr = viewModel::openLanQrDialog,
-                            )
-                        }
-                    }
-
-                    if (error != null) {
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            text = error.orEmpty(),
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.textPrimary,
+                                    fontSize = if (config.compactMode) 24.sp else 28.sp,
+                                ),
+                            )
+                            if (config.activeProfileName.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(colors.accent.copy(alpha = 0.16f))
+                                        .clickable { viewModel.setShowProfilesDialog(true) }
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                ) {
+                                    Text(
+                                        text = config.activeProfileName,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = colors.accent,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 11.sp,
+                                        ),
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                        if (!config.compactMode) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = stringResource(R.string.app_subtitle),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    color = colors.textSecondary,
+                                    fontSize = 14.sp,
+                                ),
+                            )
+                        }
+                    }
+
+                    // Server Notice Banner (ota.f1ndle.biz/api/notice.json)
+                    serverNotice?.let { notice ->
+                        ServerNoticeBanner(
+                            notice = notice,
+                            onDismiss = viewModel::dismissServerNotice,
                         )
+                        Spacer(Modifier.height(14.dp))
+                    }
+
+                    // Welcome Banner (Shown only for fresh downloads)
+                    if (showWelcomeBanner) {
+                        WelcomeBanner(
+                            onJoinClick = viewModel::joinChannelFromBanner,
+                            onDismissClick = viewModel::dismissWelcomeBanner,
+                        )
+                        Spacer(Modifier.height(14.dp))
+                    }
+
+                    // Proxy Connection Card
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(containerColor = colors.surface),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(if (config.compactMode) 16.dp else 20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            // Top Status Row
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .clip(CircleShape)
+                                            .background(if (running) colors.statusGreen else colors.statusRed),
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        text = stringResource(if (running) R.string.status_running else R.string.status_stopped),
+                                        style = MaterialTheme.typography.titleLarge.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colors.textPrimary,
+                                            fontSize = 20.sp,
+                                        ),
+                                    )
+                                }
+
+                                Text(
+                                    text = ":${config.port}",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        color = colors.textSecondary,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Medium,
+                                    ),
+                                )
+                            }
+
+                            Spacer(Modifier.height(if (config.compactMode) 14.dp else 22.dp))
+
+                            // Big Central Power Button
+                            val animatedColor by animateColorAsState(
+                                targetValue = if (running) colors.powerButtonActive else colors.powerButtonInactive,
+                                label = "powerColor",
+                            )
+                            val buttonScale by animateFloatAsState(
+                                targetValue = if (running) 1.05f else 1.0f,
+                                label = "buttonScale",
+                            )
+                            val btnSize = if (config.compactMode) 88.dp else 108.dp
+                            val iconSize = if (config.compactMode) 42.dp else 52.dp
+
+                            Box(
+                                modifier = Modifier
+                                    .size(btnSize)
+                                    .scale(buttonScale)
+                                    .clip(CircleShape)
+                                    .background(animatedColor)
+                                    .clickable { viewModel.toggleRunning() },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_power),
+                                    contentDescription = stringResource(if (running) R.string.stop else R.string.start),
+                                    tint = if (running) colors.powerIconActive else colors.powerIconInactive,
+                                    modifier = Modifier.size(iconSize),
+                                )
+                            }
+
+                            Spacer(Modifier.height(if (config.compactMode) 10.dp else 14.dp))
+
+                            Text(
+                                text = stringResource(if (running) R.string.press_to_stop else R.string.press_to_start),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    color = colors.textSecondary,
+                                    fontSize = 14.sp,
+                                ),
+                            )
+
+                            Spacer(Modifier.height(if (config.compactMode) 14.dp else 18.dp))
+
+                            // Connection parameters info row
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(colors.background)
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column {
+                                    val modeTag = when (config.connectionMode) {
+                                        "socks5" -> "SOCKS5"
+                                        "mtproto" -> "MTProto"
+                                        else -> "MTProto + SOCKS5"
+                                    }
+                                    Text(
+                                        text = if (config.lanSharing) "$modeTag · LAN" else modeTag,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = colors.textMuted,
+                                            fontSize = 11.sp,
+                                        ),
+                                    )
+                                    val addrText = if (config.lanSharing && lanIp != null) {
+                                        "${lanIp}:${config.port}"
+                                    } else {
+                                        "127.0.0.1:${config.port}"
+                                    }
+                                    Text(
+                                        text = addrText,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            color = colors.textPrimary,
+                                            fontFamily = FontFamily.Monospace,
+                                        ),
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    val flagsLabel = buildList {
+                                        add("Cloudflare")
+                                        if (config.cfIp.isNotBlank()) add("CleanIP")
+                                        if (config.dohMode.isNotBlank() && config.dohMode != "off") add("DoH")
+                                        if (config.tlsFragEnabled) add("Frag")
+                                    }.joinToString(" · ")
+                                    Text(
+                                        text = flagsLabel,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = colors.textMuted,
+                                            fontSize = 10.sp,
+                                        ),
+                                    )
+                                    val cfDisplay = when {
+                                        config.workerDomain.isNotBlank() -> config.workerDomain
+                                        config.customDomain.isNotBlank() -> config.customDomain
+                                        else -> "f1ndle.biz"
+                                    }
+                                    Text(
+                                        text = cfDisplay,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            color = colors.textPrimary,
+                                        ),
+                                    )
+                                }
+                            }
+
+                            androidx.compose.animation.AnimatedVisibility(visible = running) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Spacer(Modifier.height(10.dp))
+                                    LiveTelemetryBlock(
+                                        stats = stats,
+                                        speedHistory = speedHistory,
+                                        lanSharing = config.lanSharing,
+                                        onReconnect = viewModel::reconnect,
+                                        onResetCounters = viewModel::resetTrafficCounters,
+                                        onOpenDiagnostics = viewModel::openDiagnosticsAndRun,
+                                        onOpenLanQr = viewModel::openLanQrDialog,
+                                    )
+                                }
+                            }
+
+                            if (error != null) {
+                                Spacer(Modifier.height(12.dp))
+                                Text(
+                                    text = error.orEmpty(),
+                                    color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+
+                            Spacer(Modifier.height(16.dp))
+
+                            // Apply in Telegram Button
+                            Button(
+                                onClick = viewModel::openLink,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.buttonBackground,
+                                    contentColor = colors.textPrimary,
+                                ),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_telegram),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                    tint = colors.accent,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(R.string.apply_in_telegram),
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 15.sp,
+                                    ),
+                                )
+                            }
+
+                            Spacer(Modifier.height(8.dp))
+
+                            // Apply SOCKS5 in Telegram Button
+                            OutlinedButton(
+                                onClick = viewModel::openSocks5Link,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp),
+                                shape = RoundedCornerShape(16.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_telegram),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = colors.accent,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Подключить SOCKS5 (обход без секрета)",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp,
+                                    ),
+                                )
+                            }
+                        }
                     }
 
                     Spacer(Modifier.height(16.dp))
 
-                    // Apply in Telegram Button
-                    Button(
-                        onClick = viewModel::openLink,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.buttonBackground,
-                            contentColor = colors.textPrimary,
-                        ),
+                    // Quick Tools Row (Diagnostics / CF Scanner / History / Logs)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_telegram),
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = colors.accent,
+                        QuickToolPill(
+                            emoji = "🩺",
+                            label = stringResource(R.string.quick_tools_diagnostics),
+                            onClick = viewModel::openDiagnosticsAndRun,
+                            modifier = Modifier.weight(1f),
                         )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.apply_in_telegram),
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 15.sp,
-                            ),
+                        QuickToolPill(
+                            emoji = "⚡",
+                            label = stringResource(R.string.quick_tools_scanner),
+                            onClick = viewModel::openCfScannerAndRun,
+                            modifier = Modifier.weight(1f),
+                        )
+                        QuickToolPill(
+                            emoji = "📊",
+                            label = stringResource(R.string.quick_tools_history),
+                            onClick = { viewModel.setShowHistoryDialog(true) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        QuickToolPill(
+                            emoji = "📜",
+                            label = stringResource(R.string.quick_tools_logs),
+                            onClick = { viewModel.setShowLogsSheet(true) },
+                            modifier = Modifier.weight(1f),
                         )
                     }
 
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(18.dp))
 
-                    // Apply SOCKS5 in Telegram Button
-                    OutlinedButton(
-                        onClick = viewModel::openSocks5Link,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(46.dp),
-                        shape = RoundedCornerShape(16.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_telegram),
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = colors.accent,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Подключить SOCKS5 (обход без секрета)",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp,
-                            ),
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(24.dp))
-
-            // 3. News & Notes Section (Author Feed)
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 12.dp, start = 4.dp, end = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.section_news),
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            color = colors.accent,
-                            letterSpacing = 1.sp,
-                            fontSize = 12.sp,
-                        ),
+                    // Quick Scenario Presets
+                    PresetsSection(
+                        activePreset = config.activePreset,
+                        onSelectPreset = viewModel::applyPreset,
                     )
 
-                    if (newsPosts.size > 1) {
-                        Text(
-                            text = stringResource(R.string.news_view_all, newsPosts.size),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                color = colors.accent,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 12.sp,
-                            ),
-                            modifier = Modifier.clickable { viewModel.setShowAllNewsDialog(true) },
-                        )
-                    }
-                }
-
-                NewsCard(
-                    post = latestNewsPost,
-                    onOpenLink = { url ->
-                        if (!url.isNullOrBlank()) {
-                            viewModel.openLinkUrl(url)
-                        } else {
-                            viewModel.openTelegramChannel()
-                        }
-                    },
-                    onRefresh = viewModel::refreshNews,
-                    hasMorePosts = newsPosts.size > 1,
-                    onViewAllClick = { viewModel.setShowAllNewsDialog(true) },
-                )
-            }
-
-            Spacer(Modifier.height(24.dp))
-
-            // Quick Scenario Presets
-            PresetsSection(
-                activePreset = config.activePreset,
-                onSelectPreset = viewModel::applyPreset,
-            )
-
-            Spacer(Modifier.height(24.dp))
-
-            // 1. Connection Parameters Section
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = stringResource(R.string.section_connection),
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = colors.accent,
-                        letterSpacing = 1.sp,
-                        fontSize = 12.sp,
-                    ),
-                    modifier = Modifier.padding(bottom = 12.dp, start = 4.dp),
-                )
-
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = colors.surface),
-                ) {
-                    Column(
+                    // Saved Custom Profiles quick horizontal strip
+                    Spacer(Modifier.height(12.dp))
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 6.dp),
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        val modeSubtitle = when (config.connectionMode) {
-                            "socks5" -> stringResource(R.string.connection_mode_socks5)
-                            "mtproto" -> stringResource(R.string.connection_mode_mtproto)
-                            else -> stringResource(R.string.connection_mode_hybrid)
-                        }
-                        SettingClickableItem(
-                            title = stringResource(R.string.setting_connection_mode_title),
-                            subtitle = modeSubtitle,
-                            onClick = { viewModel.setShowModeDialog(true) },
-                        )
-
-                        SettingClickableItem(
-                            title = stringResource(R.string.setting_port_title),
-                            subtitle = if (config.port == 1443) {
-                                "${config.port} (по умолчанию)"
-                            } else {
-                                "${config.port}"
-                            },
-                            onClick = { viewModel.setShowPortDialog(true) },
-                        )
-
-                        SettingClickableItem(
-                            title = stringResource(R.string.setting_faketls_title),
-                            subtitle = if (config.faketlsDomain.isNotBlank()) config.faketlsDomain else "google.com",
-                            onClick = { viewModel.setShowFaketlsDialog(true) },
-                        )
-
-                        SettingClickableItem(
-                            title = stringResource(R.string.setting_secret_title),
-                            subtitle = "${config.secret.take(8)}••••••••",
-                            onClick = { viewModel.setShowSecretDialog(true) },
-                        )
-
-                        SettingSwitchItem(
-                            title = stringResource(R.string.setting_autostart_title),
-                            subtitle = stringResource(R.string.setting_autostart_desc),
-                            checked = config.autostart,
-                            onCheckedChange = viewModel::updateAutostart,
-                        )
-
-                        SettingSwitchItem(
-                            title = stringResource(R.string.setting_auto_open_tg_title),
-                            subtitle = stringResource(R.string.setting_auto_open_tg_desc),
-                            checked = config.autoOpenTelegram,
-                            onCheckedChange = viewModel::updateAutoOpenTelegram,
-                        )
-
-                        SettingSwitchItem(
-                            title = stringResource(R.string.setting_lan_sharing_title),
-                            subtitle = stringResource(R.string.setting_lan_sharing_desc),
-                            checked = config.lanSharing,
-                            onCheckedChange = viewModel::updateLanSharing,
-                        )
-
-                        SettingClickableItem(
-                            title = stringResource(R.string.setting_lan_qr_title),
-                            subtitle = lanIp?.let { ip ->
-                                stringResource(R.string.setting_lan_qr_desc_ip, ip, config.port)
-                            } ?: stringResource(R.string.setting_lan_qr_desc_no_ip),
-                            onClick = viewModel::openLanQrDialog,
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(24.dp))
-
-            // 2. Routing Policy Section
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = stringResource(R.string.section_routing),
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = colors.accent,
-                        letterSpacing = 1.sp,
-                        fontSize = 12.sp,
-                    ),
-                    modifier = Modifier.padding(bottom = 12.dp, start = 4.dp),
-                )
-
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = colors.surface),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 6.dp),
-                    ) {
-                        SettingSwitchItem(
-                            title = stringResource(R.string.setting_cf_priority_title),
-                            subtitle = stringResource(R.string.setting_cf_priority_desc),
-                            checked = config.cfPriority,
-                            onCheckedChange = viewModel::updateCfPriority,
-                        )
-
-                        SettingSwitchItem(
-                            title = stringResource(R.string.setting_cf_balance_title),
-                            subtitle = stringResource(R.string.setting_cf_balance_desc),
-                            checked = config.cfBalance,
-                            onCheckedChange = viewModel::updateCfBalance,
-                        )
-
-                        SettingSwitchItem(
-                            title = stringResource(R.string.setting_tcp_fallback_title),
-                            subtitle = stringResource(R.string.setting_tcp_fallback_desc),
-                            checked = config.tcpFallback,
-                            onCheckedChange = viewModel::updateTcpFallback,
-                        )
-
-                        SettingSwitchItem(
-                            title = stringResource(R.string.setting_auto_reconnect_title),
-                            subtitle = stringResource(R.string.setting_auto_reconnect_desc),
-                            checked = config.autoReconnect,
-                            onCheckedChange = viewModel::updateAutoReconnect,
-                        )
-
-                        SettingSwitchItem(
-                            title = stringResource(R.string.setting_auto_switch_preset_title),
-                            subtitle = stringResource(R.string.setting_auto_switch_preset_desc),
-                            checked = config.autoSwitchPreset,
-                            onCheckedChange = viewModel::updateAutoSwitchPreset,
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(24.dp))
-
-            // 3. Cloudflare Gateway & Workers Section
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = stringResource(R.string.section_cloudflare),
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = colors.accent,
-                        letterSpacing = 1.sp,
-                        fontSize = 12.sp,
-                    ),
-                    modifier = Modifier.padding(bottom = 12.dp, start = 4.dp),
-                )
-
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = colors.surface),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 6.dp),
-                    ) {
-                        SettingSwitchItem(
-                            title = stringResource(R.string.setting_cf_no_tls_title),
-                            subtitle = stringResource(R.string.setting_cf_no_tls_desc),
-                            checked = config.cfNoTls,
-                            onCheckedChange = viewModel::updateCfNoTls,
-                        )
-
-                        SettingSwitchItem(
-                            title = stringResource(R.string.setting_default_domains_title),
-                            subtitle = stringResource(R.string.setting_default_domains_desc),
-                            checked = config.defaultDomains,
-                            onCheckedChange = viewModel::updateDefaultDomains,
-                        )
-
-                        SettingClickableItem(
-                            title = stringResource(R.string.setting_custom_domain_title),
-                            subtitle = if (config.customDomain.isNotBlank()) {
-                                config.customDomain
-                            } else {
-                                "По умолчанию (f1ndle.biz)"
-                            },
-                            onClick = { viewModel.setShowDomainDialog(true) },
-                        )
-
-                        SettingClickableItem(
-                            title = stringResource(R.string.setting_worker_domain_title),
-                            subtitle = if (config.workerDomain.isNotBlank()) {
-                                config.workerDomain
-                            } else {
-                                "Не настроен (прямое WS-соединение)"
-                            },
-                            onClick = { viewModel.setShowWorkerDialog(true) },
-                        )
-
-                        SettingClickableItem(
-                            title = stringResource(R.string.setting_pool_size_title),
-                            subtitle = stringResource(R.string.setting_pool_size_desc, config.poolSize),
-                            onClick = { viewModel.setShowPoolDialog(true) },
-                        )
-
-                        SettingClickableItem(
-                            title = stringResource(R.string.setting_diagnostics_title),
-                            subtitle = stringResource(R.string.setting_diagnostics_desc),
-                            onClick = viewModel::openDiagnosticsAndRun,
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(24.dp))
-
-            // 3b. Advanced Core Settings Section
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = stringResource(R.string.section_advanced),
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = colors.accent,
-                        letterSpacing = 1.sp,
-                        fontSize = 12.sp,
-                    ),
-                    modifier = Modifier.padding(bottom = 12.dp, start = 4.dp),
-                )
-
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = colors.surface),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 6.dp),
-                    ) {
-                        val dohSubtitle = when (config.dohMode.lowercase()) {
-                            "", "off" -> stringResource(R.string.setting_doh_off)
-                            "cloudflare" -> "Cloudflare DoH (1.1.1.1)"
-                            "google" -> "Google DoH (8.8.8.8)"
-                            "quad9" -> "Quad9 DoH (9.9.9.9)"
-                            "adguard" -> "AdGuard DoH (94.140.14.14)"
-                            else -> config.dohMode
-                        }
-                        SettingClickableItem(
-                            title = stringResource(R.string.setting_doh_title),
-                            subtitle = dohSubtitle,
-                            onClick = { viewModel.setShowDohDialog(true) },
-                        )
-
-                        SettingClickableItem(
-                            title = stringResource(R.string.setting_cf_ip_title),
-                            subtitle = if (config.cfIp.isNotBlank()) {
-                                config.cfIp
-                            } else {
-                                stringResource(R.string.setting_cf_ip_desc_empty)
-                            },
-                            onClick = { viewModel.setShowCfIpDialog(true) },
-                        )
-
-                        SettingClickableItem(
-                            title = stringResource(R.string.setting_fronting_title),
-                            subtitle = if (config.frontingDomain.isNotBlank()) {
-                                "SNI: ${config.frontingDomain}"
-                            } else {
-                                stringResource(R.string.setting_fronting_desc_empty)
-                            },
-                            onClick = { viewModel.setShowFrontingDialog(true) },
-                        )
-
-                        SettingClickableItem(
-                            title = stringResource(R.string.setting_upstream_mtproto_title),
-                            subtitle = if (config.upstreamMtproto.isNotBlank()) {
-                                val count = config.upstreamMtproto.split(',').count { it.isNotBlank() }
-                                "Настроено узлов: $count"
-                            } else {
-                                stringResource(R.string.setting_upstream_mtproto_desc_empty)
-                            },
-                            onClick = { viewModel.setShowUpstreamMtprotoDialog(true) },
-                        )
-
-                        SettingClickableItem(
-                            title = stringResource(R.string.setting_outbound_proxy_title),
-                            subtitle = if (config.outboundProxy.isNotBlank()) {
-                                config.outboundProxy.replace(Regex("://[^@]+@"), "://***@")
-                            } else {
-                                stringResource(R.string.setting_outbound_proxy_desc_empty)
-                            },
-                            onClick = { viewModel.setShowOutboundProxyDialog(true) },
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(24.dp))
-
-            // 4. System & Interface Section
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = stringResource(R.string.section_system),
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = colors.accent,
-                        letterSpacing = 1.sp,
-                        fontSize = 12.sp,
-                    ),
-                    modifier = Modifier.padding(bottom = 12.dp, start = 4.dp),
-                )
-
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = colors.surface),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 6.dp),
-                    ) {
-                        SettingClickableItem(
-                            title = stringResource(R.string.setting_logs_title),
-                            subtitle = stringResource(R.string.setting_logs_desc),
-                            onClick = { viewModel.setShowLogsSheet(true) },
-                        )
-
-                        val themeSubtitle = when (config.themeMode) {
-                            "light" -> stringResource(R.string.theme_light)
-                            "system" -> stringResource(R.string.theme_system)
-                            else -> stringResource(R.string.theme_dark)
-                        }
-                        SettingClickableItem(
-                            title = stringResource(R.string.setting_theme_title),
-                            subtitle = themeSubtitle,
-                            onClick = { viewModel.setShowThemeDialog(true) },
-                        )
-
-                        SettingClickableItem(
-                            title = stringResource(R.string.setting_quick_settings_tile),
-                            subtitle = stringResource(R.string.setting_quick_settings_tile_desc),
-                            onClick = viewModel::requestAddQuickSettingsTile,
-                        )
-
-                        SettingClickableItem(
-                            title = stringResource(R.string.setting_battery_title),
-                            subtitle = if (isBatteryUnrestricted) {
-                                stringResource(R.string.setting_battery_ok)
-                            } else {
-                                stringResource(R.string.setting_battery_restricted)
-                            },
-                            onClick = { viewModel.setShowBatteryGuideDialog(true) },
-                        )
-
-                        SettingClickableItem(
-                            title = stringResource(R.string.setting_config_share_title),
-                            subtitle = stringResource(R.string.setting_config_share_desc),
-                            onClick = { viewModel.setShowConfigShareDialog(true) },
-                        )
-
-                        SettingClickableItem(
-                            title = stringResource(R.string.setting_reset_defaults_title),
-                            subtitle = stringResource(R.string.setting_reset_defaults_desc),
-                            onClick = { viewModel.setShowResetDefaultsDialog(true) },
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(24.dp))
-
-            // Experimental Features Section
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = stringResource(R.string.section_experimental),
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = colors.accent,
-                        letterSpacing = 1.sp,
-                        fontSize = 12.sp,
-                    ),
-                    modifier = Modifier.padding(bottom = 12.dp, start = 4.dp),
-                )
-
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = colors.surface),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 6.dp),
-                    ) {
-                        SettingSwitchItem(
-                            title = stringResource(R.string.setting_keepalive_title),
-                            subtitle = stringResource(R.string.setting_keepalive_desc),
-                            checked = config.keepAliveEnabled,
-                            onCheckedChange = viewModel::updateKeepAliveEnabled,
-                        )
-
-                        if (config.keepAliveEnabled) {
-                            val modeSubtitle = when (config.keepAliveMode) {
-                                "root" -> stringResource(R.string.setting_keepalive_mode_root)
-                                "shizuku" -> stringResource(R.string.setting_keepalive_mode_shizuku)
-                                else -> stringResource(R.string.setting_keepalive_mode_auto)
+                        savedProfiles.forEach { profile ->
+                            val isActive = config.activeProfileName == profile.name
+                            OutlinedButton(
+                                onClick = { viewModel.applySavedProfile(profile) },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.height(34.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (isActive) colors.accent.copy(alpha = 0.18f) else colors.surface,
+                                ),
+                            ) {
+                                Text(
+                                    text = profile.name,
+                                    fontSize = 12.sp,
+                                    color = if (isActive) colors.accent else colors.textPrimary,
+                                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                )
                             }
-                            SettingClickableItem(
-                                title = stringResource(R.string.setting_keepalive_mode_title),
-                                subtitle = "$modeSubtitle · Настроить",
-                                onClick = { viewModel.setShowKeepAliveDialog(true) },
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.setShowProfilesDialog(true) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.height(34.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.profiles_add_chip),
+                                fontSize = 12.sp,
+                                color = colors.accent,
+                                fontWeight = FontWeight.SemiBold,
                             )
                         }
                     }
-                }
-            }
 
-            Spacer(Modifier.height(24.dp))
+                    Spacer(Modifier.height(22.dp))
 
-            // Community & Updates Section
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = stringResource(R.string.section_community),
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = colors.accent,
-                        letterSpacing = 1.sp,
-                        fontSize = 12.sp,
-                    ),
-                    modifier = Modifier.padding(bottom = 12.dp, start = 4.dp),
-                )
+                    // News & Notes Section (Author Feed)
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp, start = 4.dp, end = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.section_news),
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.accent,
+                                    letterSpacing = 1.sp,
+                                    fontSize = 12.sp,
+                                ),
+                            )
 
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = colors.surface),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 6.dp),
-                    ) {
-                        val updateSubtitle = when (val current = updateState) {
-                            is UpdateUiState.Checking -> {
-                                stringResource(R.string.update_checking)
-                            }
-
-                            is UpdateUiState.Available -> {
-                                stringResource(
-                                    R.string.update_available_short,
-                                    current.info.version,
-                                )
-                            }
-
-                            is UpdateUiState.Downloading -> {
-                                stringResource(
-                                    R.string.update_downloading_short,
-                                    current.percent,
-                                )
-                            }
-
-                            else -> {
-                                stringResource(
-                                    R.string.setting_updates_desc,
-                                    updateViewModel.currentVersionName,
+                            if (newsPosts.size > 1) {
+                                Text(
+                                    text = stringResource(R.string.news_view_all, newsPosts.size),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        color = colors.accent,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 12.sp,
+                                    ),
+                                    modifier = Modifier.clickable { viewModel.setShowAllNewsDialog(true) },
                                 )
                             }
                         }
-                        SettingClickableItem(
-                            title = stringResource(R.string.setting_updates_title),
-                            subtitle = updateSubtitle,
-                            onClick = { updateViewModel.check(manual = true) },
-                        )
 
-                        // Telegram Channel Row
-                        SettingClickableItem(
-                            title = stringResource(R.string.setting_telegram_channel),
-                            subtitle = stringResource(R.string.setting_telegram_channel_desc),
-                            onClick = viewModel::openTelegramChannel,
+                        NewsCard(
+                            post = latestNewsPost,
+                            onOpenLink = { url ->
+                                if (!url.isNullOrBlank()) {
+                                    viewModel.openLinkUrl(url)
+                                } else {
+                                    viewModel.openTelegramChannel()
+                                }
+                            },
+                            onRefresh = viewModel::refreshNews,
+                            hasMorePosts = newsPosts.size > 1,
+                            onViewAllClick = { viewModel.setShowAllNewsDialog(true) },
                         )
                     }
-                }
-            }
 
-            Spacer(Modifier.height(40.dp))
+                    Spacer(Modifier.height(28.dp))
+                }
+            } else {
+                // ==================== TAB 1: НАСТРОЙКИ ====================
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 20.dp)
+                        .verticalScroll(settingsScrollState),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    // Settings Header
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 20.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_screen_title),
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = colors.textPrimary,
+                                fontSize = 28.sp,
+                            ),
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.settings_screen_subtitle),
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                color = colors.textSecondary,
+                                fontSize = 14.sp,
+                            ),
+                        )
+                    }
+
+                    // 0. Profiles & Scenarios Section
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = stringResource(R.string.section_profiles),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = colors.accent,
+                                letterSpacing = 1.sp,
+                                fontSize = 12.sp,
+                            ),
+                            modifier = Modifier.padding(bottom = 12.dp, start = 4.dp),
+                        )
+
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(22.dp),
+                            colors = CardDefaults.cardColors(containerColor = colors.surface),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                            ) {
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_profiles_title),
+                                    subtitle = if (savedProfiles.isEmpty()) {
+                                        stringResource(R.string.setting_profiles_desc_empty)
+                                    } else {
+                                        stringResource(R.string.setting_profiles_desc_count, savedProfiles.size)
+                                    },
+                                    onClick = { viewModel.setShowProfilesDialog(true) },
+                                )
+
+                                SettingSwitchItem(
+                                    title = stringResource(R.string.setting_auto_switch_preset_title),
+                                    subtitle = stringResource(R.string.setting_auto_switch_preset_desc),
+                                    checked = config.autoSwitchPreset,
+                                    onCheckedChange = viewModel::updateAutoSwitchPreset,
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(22.dp))
+
+                    // 1. Connection Parameters Section
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = stringResource(R.string.section_connection),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = colors.accent,
+                                letterSpacing = 1.sp,
+                                fontSize = 12.sp,
+                            ),
+                            modifier = Modifier.padding(bottom = 12.dp, start = 4.dp),
+                        )
+
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(22.dp),
+                            colors = CardDefaults.cardColors(containerColor = colors.surface),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                            ) {
+                                val modeSubtitle = when (config.connectionMode) {
+                                    "socks5" -> stringResource(R.string.connection_mode_socks5)
+                                    "mtproto" -> stringResource(R.string.connection_mode_mtproto)
+                                    else -> stringResource(R.string.connection_mode_hybrid)
+                                }
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_connection_mode_title),
+                                    subtitle = modeSubtitle,
+                                    onClick = { viewModel.setShowModeDialog(true) },
+                                )
+
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_port_title),
+                                    subtitle = if (config.port == 1443) {
+                                        "${config.port} (по умолчанию)"
+                                    } else {
+                                        "${config.port}"
+                                    },
+                                    onClick = { viewModel.setShowPortDialog(true) },
+                                )
+
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_faketls_title),
+                                    subtitle = if (config.faketlsDomain.isNotBlank()) config.faketlsDomain else "google.com",
+                                    onClick = { viewModel.setShowFaketlsDialog(true) },
+                                )
+
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_secret_title),
+                                    subtitle = "${config.secret.take(8)}••••••••",
+                                    onClick = { viewModel.setShowSecretDialog(true) },
+                                )
+
+                                SettingSwitchItem(
+                                    title = stringResource(R.string.setting_autostart_title),
+                                    subtitle = stringResource(R.string.setting_autostart_desc),
+                                    checked = config.autostart,
+                                    onCheckedChange = viewModel::updateAutostart,
+                                )
+
+                                SettingSwitchItem(
+                                    title = stringResource(R.string.setting_auto_open_tg_title),
+                                    subtitle = stringResource(R.string.setting_auto_open_tg_desc),
+                                    checked = config.autoOpenTelegram,
+                                    onCheckedChange = viewModel::updateAutoOpenTelegram,
+                                )
+
+                                SettingSwitchItem(
+                                    title = stringResource(R.string.setting_lan_sharing_title),
+                                    subtitle = stringResource(R.string.setting_lan_sharing_desc),
+                                    checked = config.lanSharing,
+                                    onCheckedChange = viewModel::updateLanSharing,
+                                )
+
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_lan_qr_title),
+                                    subtitle = lanIp?.let { ip ->
+                                        stringResource(R.string.setting_lan_qr_desc_ip, ip, config.port)
+                                    } ?: stringResource(R.string.setting_lan_qr_desc_no_ip),
+                                    onClick = viewModel::openLanQrDialog,
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(22.dp))
+
+                    // 2. Routing & Stability Policy Section
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = stringResource(R.string.section_routing),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = colors.accent,
+                                letterSpacing = 1.sp,
+                                fontSize = 12.sp,
+                            ),
+                            modifier = Modifier.padding(bottom = 12.dp, start = 4.dp),
+                        )
+
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(22.dp),
+                            colors = CardDefaults.cardColors(containerColor = colors.surface),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                            ) {
+                                SettingSwitchItem(
+                                    title = stringResource(R.string.setting_cf_priority_title),
+                                    subtitle = stringResource(R.string.setting_cf_priority_desc),
+                                    checked = config.cfPriority,
+                                    onCheckedChange = viewModel::updateCfPriority,
+                                )
+
+                                SettingSwitchItem(
+                                    title = stringResource(R.string.setting_cf_balance_title),
+                                    subtitle = stringResource(R.string.setting_cf_balance_desc),
+                                    checked = config.cfBalance,
+                                    onCheckedChange = viewModel::updateCfBalance,
+                                )
+
+                                SettingSwitchItem(
+                                    title = stringResource(R.string.setting_tcp_fallback_title),
+                                    subtitle = stringResource(R.string.setting_tcp_fallback_desc),
+                                    checked = config.tcpFallback,
+                                    onCheckedChange = viewModel::updateTcpFallback,
+                                )
+
+                                SettingSwitchItem(
+                                    title = stringResource(R.string.setting_auto_reconnect_title),
+                                    subtitle = stringResource(R.string.setting_auto_reconnect_desc),
+                                    checked = config.autoReconnect,
+                                    onCheckedChange = viewModel::updateAutoReconnect,
+                                )
+
+                                SettingSwitchItem(
+                                    title = stringResource(R.string.setting_watchdog_title),
+                                    subtitle = stringResource(R.string.setting_watchdog_desc),
+                                    checked = config.watchdogEnabled,
+                                    onCheckedChange = viewModel::updateWatchdogEnabled,
+                                )
+
+                                SettingSwitchItem(
+                                    title = stringResource(R.string.setting_preconnect_title),
+                                    subtitle = stringResource(R.string.setting_preconnect_desc),
+                                    checked = config.preconnectEnabled,
+                                    onCheckedChange = viewModel::updatePreconnectEnabled,
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(22.dp))
+
+                    // 3. Cloudflare Gateway & Anti-DPI Section
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = stringResource(R.string.section_cloudflare),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = colors.accent,
+                                letterSpacing = 1.sp,
+                                fontSize = 12.sp,
+                            ),
+                            modifier = Modifier.padding(bottom = 12.dp, start = 4.dp),
+                        )
+
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(22.dp),
+                            colors = CardDefaults.cardColors(containerColor = colors.surface),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                            ) {
+                                SettingSwitchItem(
+                                    title = stringResource(R.string.setting_cf_no_tls_title),
+                                    subtitle = stringResource(R.string.setting_cf_no_tls_desc),
+                                    checked = config.cfNoTls,
+                                    onCheckedChange = viewModel::updateCfNoTls,
+                                )
+
+                                SettingSwitchItem(
+                                    title = stringResource(R.string.setting_tls_frag_title),
+                                    subtitle = stringResource(R.string.setting_tls_frag_desc),
+                                    checked = config.tlsFragEnabled,
+                                    onCheckedChange = viewModel::updateTlsFragEnabled,
+                                )
+
+                                SettingSwitchItem(
+                                    title = stringResource(R.string.setting_prefer_ipv6_title),
+                                    subtitle = stringResource(R.string.setting_prefer_ipv6_desc),
+                                    checked = config.preferIpv6,
+                                    onCheckedChange = viewModel::updatePreferIpv6,
+                                )
+
+                                SettingSwitchItem(
+                                    title = stringResource(R.string.setting_default_domains_title),
+                                    subtitle = stringResource(R.string.setting_default_domains_desc),
+                                    checked = config.defaultDomains,
+                                    onCheckedChange = viewModel::updateDefaultDomains,
+                                )
+
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_custom_domain_title),
+                                    subtitle = if (config.customDomain.isNotBlank()) {
+                                        config.customDomain
+                                    } else {
+                                        "По умолчанию (f1ndle.biz)"
+                                    },
+                                    onClick = { viewModel.setShowDomainDialog(true) },
+                                )
+
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_worker_domain_title),
+                                    subtitle = if (config.workerDomain.isNotBlank()) {
+                                        config.workerDomain
+                                    } else {
+                                        "Не настроен (прямое WS-соединение)"
+                                    },
+                                    onClick = { viewModel.setShowWorkerDialog(true) },
+                                )
+
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_pool_size_title),
+                                    subtitle = stringResource(R.string.setting_pool_size_desc, config.poolSize),
+                                    onClick = { viewModel.setShowPoolDialog(true) },
+                                )
+
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_cf_scanner_title),
+                                    subtitle = stringResource(R.string.setting_cf_scanner_desc),
+                                    onClick = viewModel::openCfScannerAndRun,
+                                )
+
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_diagnostics_title),
+                                    subtitle = stringResource(R.string.setting_diagnostics_desc),
+                                    onClick = viewModel::openDiagnosticsAndRun,
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(22.dp))
+
+                    // 4. Advanced Core Settings Section
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = stringResource(R.string.section_advanced),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = colors.accent,
+                                letterSpacing = 1.sp,
+                                fontSize = 12.sp,
+                            ),
+                            modifier = Modifier.padding(bottom = 12.dp, start = 4.dp),
+                        )
+
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(22.dp),
+                            colors = CardDefaults.cardColors(containerColor = colors.surface),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                            ) {
+                                val dohSubtitle = when (config.dohMode.lowercase()) {
+                                    "", "off" -> stringResource(R.string.setting_doh_off)
+                                    "cloudflare" -> "Cloudflare DoH (1.1.1.1)"
+                                    "google" -> "Google DoH (8.8.8.8)"
+                                    "quad9" -> "Quad9 DoH (9.9.9.9)"
+                                    "adguard" -> "AdGuard DoH (94.140.14.14)"
+                                    else -> config.dohMode
+                                }
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_doh_title),
+                                    subtitle = dohSubtitle,
+                                    onClick = { viewModel.setShowDohDialog(true) },
+                                )
+
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_cf_ip_title),
+                                    subtitle = if (config.cfIp.isNotBlank()) {
+                                        config.cfIp
+                                    } else {
+                                        stringResource(R.string.setting_cf_ip_desc_empty)
+                                    },
+                                    onClick = { viewModel.setShowCfIpDialog(true) },
+                                )
+
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_fronting_title),
+                                    subtitle = if (config.frontingDomain.isNotBlank()) {
+                                        "SNI: ${config.frontingDomain}"
+                                    } else {
+                                        stringResource(R.string.setting_fronting_desc_empty)
+                                    },
+                                    onClick = { viewModel.setShowFrontingDialog(true) },
+                                )
+
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_upstream_mtproto_title),
+                                    subtitle = if (config.upstreamMtproto.isNotBlank()) {
+                                        val count = config.upstreamMtproto.split(',').count { it.isNotBlank() }
+                                        "Настроено узлов: $count"
+                                    } else {
+                                        stringResource(R.string.setting_upstream_mtproto_desc_empty)
+                                    },
+                                    onClick = { viewModel.setShowUpstreamMtprotoDialog(true) },
+                                )
+
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_outbound_proxy_title),
+                                    subtitle = if (config.outboundProxy.isNotBlank()) {
+                                        config.outboundProxy.replace(Regex("://[^@]+@"), "://***@")
+                                    } else {
+                                        stringResource(R.string.setting_outbound_proxy_desc_empty)
+                                    },
+                                    onClick = { viewModel.setShowOutboundProxyDialog(true) },
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(22.dp))
+
+                    // 5. Appearance & Privacy Section
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = stringResource(R.string.section_appearance),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = colors.accent,
+                                letterSpacing = 1.sp,
+                                fontSize = 12.sp,
+                            ),
+                            modifier = Modifier.padding(bottom = 12.dp, start = 4.dp),
+                        )
+
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(22.dp),
+                            colors = CardDefaults.cardColors(containerColor = colors.surface),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                            ) {
+                                val themeSubtitle = when (config.themeMode) {
+                                    "light" -> stringResource(R.string.theme_light)
+                                    "amoled" -> stringResource(R.string.theme_amoled)
+                                    "system" -> stringResource(R.string.theme_system)
+                                    else -> stringResource(R.string.theme_dark)
+                                }
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_theme_title),
+                                    subtitle = themeSubtitle,
+                                    onClick = { viewModel.setShowThemeDialog(true) },
+                                )
+
+                                SettingSwitchItem(
+                                    title = stringResource(R.string.setting_compact_mode_title),
+                                    subtitle = stringResource(R.string.setting_compact_mode_desc),
+                                    checked = config.compactMode,
+                                    onCheckedChange = viewModel::updateCompactMode,
+                                )
+
+                                SettingSwitchItem(
+                                    title = stringResource(R.string.setting_hide_recents_title),
+                                    subtitle = stringResource(R.string.setting_hide_recents_desc),
+                                    checked = config.hideFromRecents,
+                                    onCheckedChange = viewModel::updateHideFromRecents,
+                                )
+
+                                val disguiseSubtitle = when (config.disguiseMode) {
+                                    AppDisguiseHelper.MODE_CALCULATOR -> stringResource(R.string.disguise_calc_name)
+                                    AppDisguiseHelper.MODE_NOTES -> stringResource(R.string.disguise_notes_name)
+                                    else -> stringResource(R.string.disguise_mode_default)
+                                }
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_disguise_title),
+                                    subtitle = disguiseSubtitle,
+                                    onClick = { viewModel.setShowDisguiseDialog(true) },
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(22.dp))
+
+                    // 6. System & Automation Section
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = stringResource(R.string.section_system),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = colors.accent,
+                                letterSpacing = 1.sp,
+                                fontSize = 12.sp,
+                            ),
+                            modifier = Modifier.padding(bottom = 12.dp, start = 4.dp),
+                        )
+
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(22.dp),
+                            colors = CardDefaults.cardColors(containerColor = colors.surface),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                            ) {
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_logs_title),
+                                    subtitle = stringResource(R.string.setting_logs_desc),
+                                    onClick = { viewModel.setShowLogsSheet(true) },
+                                )
+
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_history_title),
+                                    subtitle = stringResource(R.string.setting_history_desc),
+                                    onClick = { viewModel.setShowHistoryDialog(true) },
+                                )
+
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_automation_title),
+                                    subtitle = stringResource(R.string.setting_automation_desc),
+                                    onClick = { viewModel.setShowAutomationDialog(true) },
+                                )
+
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_quick_settings_tile),
+                                    subtitle = stringResource(R.string.setting_quick_settings_tile_desc),
+                                    onClick = viewModel::requestAddQuickSettingsTile,
+                                )
+
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_battery_title),
+                                    subtitle = if (isBatteryUnrestricted) {
+                                        stringResource(R.string.setting_battery_ok)
+                                    } else {
+                                        stringResource(R.string.setting_battery_restricted)
+                                    },
+                                    onClick = { viewModel.setShowBatteryGuideDialog(true) },
+                                )
+
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_config_share_title),
+                                    subtitle = stringResource(R.string.setting_config_share_desc),
+                                    onClick = { viewModel.setShowConfigShareDialog(true) },
+                                )
+
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_reset_defaults_title),
+                                    subtitle = stringResource(R.string.setting_reset_defaults_desc),
+                                    onClick = { viewModel.setShowResetDefaultsDialog(true) },
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(22.dp))
+
+                    // 7. Experimental Features Section
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = stringResource(R.string.section_experimental),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = colors.accent,
+                                letterSpacing = 1.sp,
+                                fontSize = 12.sp,
+                            ),
+                            modifier = Modifier.padding(bottom = 12.dp, start = 4.dp),
+                        )
+
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(22.dp),
+                            colors = CardDefaults.cardColors(containerColor = colors.surface),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                            ) {
+                                SettingSwitchItem(
+                                    title = stringResource(R.string.setting_keepalive_title),
+                                    subtitle = stringResource(R.string.setting_keepalive_desc),
+                                    checked = config.keepAliveEnabled,
+                                    onCheckedChange = viewModel::updateKeepAliveEnabled,
+                                )
+
+                                if (config.keepAliveEnabled) {
+                                    val modeSubtitle = when (config.keepAliveMode) {
+                                        "root" -> stringResource(R.string.setting_keepalive_mode_root)
+                                        "shizuku" -> stringResource(R.string.setting_keepalive_mode_shizuku)
+                                        else -> stringResource(R.string.setting_keepalive_mode_auto)
+                                    }
+                                    SettingClickableItem(
+                                        title = stringResource(R.string.setting_keepalive_mode_title),
+                                        subtitle = "$modeSubtitle · Настроить",
+                                        onClick = { viewModel.setShowKeepAliveDialog(true) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(22.dp))
+
+                    // 8. Community & Updates Section
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = stringResource(R.string.section_community),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = colors.accent,
+                                letterSpacing = 1.sp,
+                                fontSize = 12.sp,
+                            ),
+                            modifier = Modifier.padding(bottom = 12.dp, start = 4.dp),
+                        )
+
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(22.dp),
+                            colors = CardDefaults.cardColors(containerColor = colors.surface),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                            ) {
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_update_channel_title),
+                                    subtitle = if (config.updateChannel == "beta") {
+                                        stringResource(R.string.update_channel_beta)
+                                    } else {
+                                        stringResource(R.string.update_channel_stable)
+                                    },
+                                    onClick = { viewModel.setShowUpdateChannelDialog(true) },
+                                )
+
+                                val updateSubtitle = when (val current = updateState) {
+                                    is UpdateUiState.Checking -> {
+                                        stringResource(R.string.update_checking)
+                                    }
+
+                                    is UpdateUiState.Available -> {
+                                        stringResource(
+                                            R.string.update_available_short,
+                                            current.info.version,
+                                        )
+                                    }
+
+                                    is UpdateUiState.Downloading -> {
+                                        stringResource(
+                                            R.string.update_downloading_short,
+                                            current.percent,
+                                        )
+                                    }
+
+                                    else -> {
+                                        stringResource(
+                                            R.string.setting_updates_desc,
+                                            updateViewModel.currentVersionName,
+                                        )
+                                    }
+                                }
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_updates_title),
+                                    subtitle = updateSubtitle,
+                                    onClick = { updateViewModel.check(manual = true) },
+                                )
+
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_telegram_channel),
+                                    subtitle = stringResource(R.string.setting_telegram_channel_desc),
+                                    onClick = viewModel::openTelegramChannel,
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(28.dp))
+                }
             }
 
             // Floating Easter Egg Quote Banner
@@ -1322,6 +1728,7 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
         val options = listOf(
             "system" to stringResource(R.string.theme_system),
             "dark" to stringResource(R.string.theme_dark),
+            "amoled" to stringResource(R.string.theme_amoled),
             "light" to stringResource(R.string.theme_light),
         )
         AlertDialog(
@@ -2118,10 +2525,71 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
         DiagnosticsDialog(
             isRunning = isRunningDiagnostics,
             results = probeResults,
+            isRunningSpeedTest = isRunningSpeedTest,
+            speedTestReport = speedTestReport,
+            onRunSpeedTest = viewModel::runSpeedTest,
+            onOpenCfScanner = viewModel::openCfScannerAndRun,
             onRetry = viewModel::runDiagnostics,
             onSelectDomain = viewModel::selectDomainFromDiagnostics,
             onAutoSelectBest = viewModel::autoSelectFastestDomain,
             onDismiss = { viewModel.setShowDiagnosticsDialog(false) },
+        )
+    }
+
+    if (showCfScannerDialog) {
+        CfIpScannerDialog(
+            isScanning = isScanningCfIps,
+            results = cfScanResults,
+            onRetry = viewModel::runCfIpScan,
+            onSelectIp = viewModel::selectScannedCfIp,
+            onDismiss = { viewModel.setShowCfScannerDialog(false) },
+        )
+    }
+
+    if (showProfilesDialog) {
+        ProfilesDialog(
+            profiles = savedProfiles,
+            activeProfileName = config.activeProfileName,
+            onSaveCurrent = viewModel::saveCurrentProfile,
+            onApply = viewModel::applySavedProfile,
+            onDelete = viewModel::deleteSavedProfile,
+            onDismiss = { viewModel.setShowProfilesDialog(false) },
+        )
+    }
+
+    if (showHistoryDialog) {
+        TrafficHistoryDialog(
+            daily = dailyTraffic,
+            events = eventLog,
+            onClear = viewModel::clearHistory,
+            onDismiss = { viewModel.setShowHistoryDialog(false) },
+        )
+    }
+
+    if (showAutomationDialog) {
+        val copiedMsg = stringResource(R.string.automation_action_copied)
+        AutomationDialog(
+            onCopyAction = { action -> viewModel.copyToClipboard("Intent Action", action, copiedMsg) },
+            onDismiss = { viewModel.setShowAutomationDialog(false) },
+        )
+    }
+
+    if (showDisguiseDialog) {
+        DisguiseDialog(
+            currentMode = config.disguiseMode,
+            onSelect = viewModel::updateDisguiseMode,
+            onDismiss = { viewModel.setShowDisguiseDialog(false) },
+        )
+    }
+
+    if (showUpdateChannelDialog) {
+        UpdateChannelDialog(
+            currentChannel = config.updateChannel,
+            onSelect = { ch ->
+                viewModel.updateUpdateChannel(ch)
+                updateViewModel.check(manual = true)
+            },
+            onDismiss = { viewModel.setShowUpdateChannelDialog(false) },
         )
     }
 
@@ -2136,6 +2604,8 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
     if (showCfIpDialog) {
         CfIpDialog(
             currentValue = config.cfIp,
+            remoteIps = remoteCfIps,
+            onOpenScanner = viewModel::openCfScannerAndRun,
             onSave = viewModel::updateCfIp,
             onDismiss = { viewModel.setShowCfIpDialog(false) },
         )
@@ -2218,6 +2688,41 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
             onSave = viewModel::updateOutboundProxy,
             onDismiss = { viewModel.setShowOutboundProxyDialog(false) },
         )
+    }
+}
+
+@Composable
+private fun QuickToolPill(
+    emoji: String,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalAppColors.current
+    Card(
+        modifier = modifier.clickable(onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = colors.surface),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(text = emoji, fontSize = 16.sp)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 10.sp,
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

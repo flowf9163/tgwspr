@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="toggle_proxy"
+        android:enabled="true"
+        android:icon="@drawable/ic_power"
+        android:shortcutShortLabel="@string/shortcut_toggle_short"
+        android:shortcutLongLabel="@string/shortcut_toggle_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.f1ndle.tgwsproxy"
+            android:targetClass="com.f1ndle.tgwsproxy.MainActivity">
+            <extra android:name="shortcut_action" android:value="toggle" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="reconnect_proxy"
+        android:enabled="true"
+        android:icon="@drawable/ic_refresh"
+        android:shortcutShortLabel="@string/shortcut_reconnect_short"
+        android:shortcutLongLabel="@string/shortcut_reconnect_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.f1ndle.tgwsproxy"
+            android:targetClass="com.f1ndle.tgwsproxy.MainActivity">
+            <extra android:name="shortcut_action" android:value="reconnect" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="open_telegram"
+        android:enabled="true"
+        android:icon="@drawable/ic_telegram"
+        android:shortcutShortLabel="@string/shortcut_tg_short"
+        android:shortcutLongLabel="@string/shortcut_tg_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.f1ndle.tgwsproxy"
+            android:targetClass="com.f1ndle.tgwsproxy.MainActivity">
+            <extra android:name="shortcut_action" android:value="open_tg" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="run_diagnostics"
+        android:enabled="true"
+        android:icon="@drawable/ic_nav_settings"
+        android:shortcutShortLabel="@string/shortcut_diag_short"
+        android:shortcutLongLabel="@string/shortcut_diag_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.f1ndle.tgwsproxy"
+            android:targetClass="com.f1ndle.tgwsproxy.MainActivity">
+            <extra android:name="shortcut_action" android:value="diagnostics" />
+        </intent>
+    </shortcut>
+</shortcuts>

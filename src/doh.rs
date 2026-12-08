@@ -5,7 +5,7 @@
 //! bypasses ISP DNS tampering and blocking without needing system DNS first.
 
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -145,12 +145,60 @@ impl DohResolver {
     /// Resolve IPv4 `A` records for `host` using DoH, returning cached results
     /// when still fresh.
     pub async fn resolve_a(&self, host: &str, timeout: Duration) -> Result<Vec<IpAddr>, String> {
+        self.resolve_qtype(host, 1, "a", timeout).await
+    }
+
+    /// Resolve IPv6 `AAAA` records for `host` using DoH.
+    pub async fn resolve_aaaa(&self, host: &str, timeout: Duration) -> Result<Vec<IpAddr>, String> {
+        self.resolve_qtype(host, 28, "aaaa", timeout).await
+    }
+
+    /// Resolve `host` returning IPv6 first when `prefer_ipv6` is set, with
+    /// IPv4 records appended as immediate fallback.
+    pub async fn resolve_host(
+        &self,
+        host: &str,
+        timeout: Duration,
+        prefer_ipv6: bool,
+    ) -> Result<Vec<IpAddr>, String> {
+        let host_clean = host.trim().trim_end_matches('.');
+        if let Ok(ip) = host_clean.parse::<IpAddr>() {
+            return Ok(vec![ip]);
+        }
+        if !prefer_ipv6 {
+            return self.resolve_a(host_clean, timeout).await;
+        }
+        let (v6_res, v4_res) = tokio::join!(
+            self.resolve_aaaa(host_clean, timeout),
+            self.resolve_a(host_clean, timeout),
+        );
+        let mut combined = Vec::new();
+        if let Ok(v6) = v6_res {
+            combined.extend(v6);
+        }
+        if let Ok(v4) = v4_res {
+            combined.extend(v4);
+        }
+        if combined.is_empty() {
+            Err(format!("DoH returned no AAAA/A records for {host_clean}"))
+        } else {
+            Ok(combined)
+        }
+    }
+
+    async fn resolve_qtype(
+        &self,
+        host: &str,
+        qtype: u16,
+        prefix: &str,
+        timeout: Duration,
+    ) -> Result<Vec<IpAddr>, String> {
         let host_clean = host.trim().trim_end_matches('.');
         if let Ok(ip) = host_clean.parse::<IpAddr>() {
             return Ok(vec![ip]);
         }
 
-        let cache_key = host_clean.to_ascii_lowercase();
+        let cache_key = format!("{prefix}:{}", host_clean.to_ascii_lowercase());
         let now = Instant::now();
         if let Ok(guard) = self.cache.lock()
             && let Some(entry) = guard.get(&cache_key)
@@ -160,14 +208,14 @@ impl DohResolver {
             return Ok(entry.ips.clone());
         }
 
-        let query = build_dns_a_query(host_clean)?;
+        let query = build_dns_query(host_clean, qtype)?;
         let raw_dns = tokio::time::timeout(timeout, self.exchange_wire(&query))
             .await
             .map_err(|_| "DoH request timed out".to_string())??;
 
-        let (ips, ttl_secs) = parse_dns_a_response(&raw_dns)?;
+        let (ips, ttl_secs) = parse_dns_response(&raw_dns, qtype)?;
         if ips.is_empty() {
-            return Err(format!("DoH returned no A records for {host_clean}"));
+            return Err(format!("DoH returned no {prefix} records for {host_clean}"));
         }
 
         let ttl = Duration::from_secs(ttl_secs.clamp(MIN_CACHE_TTL_SECS, MAX_CACHE_TTL_SECS));
@@ -303,7 +351,7 @@ fn decode_chunked(mut data: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn build_dns_a_query(host: &str) -> Result<Vec<u8>, String> {
+fn build_dns_query(host: &str, qtype: u16) -> Result<Vec<u8>, String> {
     if host.is_empty() || host.len() > 253 {
         return Err(format!("invalid hostname length for DNS query: '{host}'"));
     }
@@ -320,7 +368,7 @@ fn build_dns_a_query(host: &str) -> Result<Vec<u8>, String> {
         msg.extend_from_slice(label.as_bytes());
     }
     msg.push(0x00); // root label
-    msg.extend_from_slice(&[0x00, 0x01]); // QTYPE = A
+    msg.extend_from_slice(&qtype.to_be_bytes());
     msg.extend_from_slice(&[0x00, 0x01]); // QCLASS = IN
     Ok(msg)
 }
@@ -349,7 +397,7 @@ fn skip_dns_name(msg: &[u8], mut offset: usize) -> Result<usize, String> {
     }
 }
 
-fn parse_dns_a_response(msg: &[u8]) -> Result<(Vec<IpAddr>, u64), String> {
+fn parse_dns_response(msg: &[u8], expected_qtype: u16) -> Result<(Vec<IpAddr>, u64), String> {
     if msg.len() < 12 {
         return Err("DNS response shorter than header".to_string());
     }
@@ -391,18 +439,28 @@ fn parse_dns_a_response(msg: &[u8]) -> Result<(Vec<IpAddr>, u64), String> {
         if offset + rdlen > msg.len() {
             return Err("DNS rdata truncated".to_string());
         }
-        if rtype == 1 && rclass == 1 && rdlen == 4 {
-            let ip = IpAddr::V4(Ipv4Addr::new(
-                msg[offset],
-                msg[offset + 1],
-                msg[offset + 2],
-                msg[offset + 3],
-            ));
-            ips.push(ip);
-            min_ttl = Some(match min_ttl {
-                Some(prev) => prev.min(ttl),
-                None => ttl,
-            });
+        if rclass == 1 && rtype == expected_qtype {
+            if rtype == 1 && rdlen == 4 {
+                let ip = IpAddr::V4(Ipv4Addr::new(
+                    msg[offset],
+                    msg[offset + 1],
+                    msg[offset + 2],
+                    msg[offset + 3],
+                ));
+                ips.push(ip);
+                min_ttl = Some(match min_ttl {
+                    Some(prev) => prev.min(ttl),
+                    None => ttl,
+                });
+            } else if rtype == 28 && rdlen == 16 {
+                let mut octets = [0u8; 16];
+                octets.copy_from_slice(&msg[offset..offset + 16]);
+                ips.push(IpAddr::V6(Ipv6Addr::from(octets)));
+                min_ttl = Some(match min_ttl {
+                    Some(prev) => prev.min(ttl),
+                    None => ttl,
+                });
+            }
         }
         offset += rdlen;
     }

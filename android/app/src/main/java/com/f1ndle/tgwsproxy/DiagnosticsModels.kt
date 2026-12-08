@@ -8,6 +8,22 @@ data class ProbeResult(
     val detail: String,
 )
 
+data class CfIpScanResult(
+    val ip: String,
+    val ok: Boolean,
+    val latencyMs: Long?,
+    val detail: String,
+)
+
+data class SpeedTestReport(
+    val ok: Boolean,
+    val rttMs: Long,
+    val speedKbps: Long,
+    val bytesDownloaded: Long,
+    val throttled: Boolean,
+    val detail: String,
+)
+
 object DiagnosticsParser {
     fun parseTsv(raw: String): List<ProbeResult> {
         if (raw.isBlank()) return emptyList()
@@ -28,5 +44,40 @@ object DiagnosticsParser {
                 )
             }
             .toList()
+    }
+
+    fun parseCfScanTsv(raw: String): List<CfIpScanResult> {
+        if (raw.isBlank()) return emptyList()
+        return raw.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .mapNotNull { line ->
+                val parts = line.split('\t')
+                if (parts.size < 4) return@mapNotNull null
+                val ok = parts[1] == "1"
+                val latency = parts[2].toLongOrNull()?.takeIf { ok }
+                CfIpScanResult(
+                    ip = parts[0],
+                    ok = ok,
+                    latencyMs = latency,
+                    detail = parts[3],
+                )
+            }
+            .toList()
+    }
+
+    fun parseSpeedTestTsv(raw: String): SpeedTestReport? {
+        val line = raw.trim().lineSequence().firstOrNull()?.trim().orEmpty()
+        if (line.isEmpty()) return null
+        val parts = line.split('\t')
+        if (parts.size < 6) return null
+        return SpeedTestReport(
+            ok = parts[0] == "1",
+            rttMs = parts[1].toLongOrNull() ?: 0L,
+            speedKbps = parts[2].toLongOrNull() ?: 0L,
+            bytesDownloaded = parts[3].toLongOrNull() ?: 0L,
+            throttled = parts[4] == "1",
+            detail = parts[5],
+        )
     }
 }

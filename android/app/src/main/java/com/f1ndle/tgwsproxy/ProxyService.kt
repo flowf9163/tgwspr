@@ -47,6 +47,10 @@ class ProxyService : Service() {
     private var proxyStarted = false
     private var statsJob: Job? = null
     private var lastNotificationText: String = ""
+    private var lastTrackedUp: Long = 0L
+    private var lastTrackedDown: Long = 0L
+    private var lastTrackedWatchdog: Long = 0L
+    private var statsPollCount: Int = 0
 
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastNetworkHandle: Long? = null
@@ -88,6 +92,21 @@ class ProxyService : Service() {
                 }
             }
             ACTION_RECONNECT -> reconnectProxy(reason = getString(R.string.reconnect_manual_reason))
+            ACTION_RESTART -> {
+                val newArgs = intent.getStringExtra(EXTRA_ARGS) ?: ProxySettingsRepository.getSavedArgs(this)
+                scope.launch {
+                    proxyStarted = false
+                    stopStatsPoller()
+                    unregisterNetworkMonitor()
+                    withContext(Dispatchers.IO) {
+                        if (NativeProxy.nativeIsRunning()) {
+                            NativeProxy.nativeStop()
+                        }
+                    }
+                    delay(180L)
+                    startProxy(newArgs)
+                }
+            }
             ACTION_STOP -> stopProxy()
             else -> {
                 if (NativeProxy.nativeIsRunning()) {
@@ -182,6 +201,11 @@ class ProxyService : Service() {
         } else {
             ProxyBridge.setRunning(true)
             if (NativeProxy.nativeIsRunning()) {
+                lastTrackedUp = 0L
+                lastTrackedDown = 0L
+                lastTrackedWatchdog = 0L
+                statsPollCount = 0
+                TrafficHistoryManager.recordEvent(this, "start", "Прокси запущен")
                 goForeground(getString(R.string.status_running))
                 startStatsPoller()
                 registerNetworkMonitor()
@@ -210,6 +234,7 @@ class ProxyService : Service() {
             try {
                 NativeProxy.nativeResetConnections()
                 ProxyBridge.onLog("[service] $reason")
+                TrafficHistoryManager.recordEvent(this@ProxyService, "net", reason)
             } catch (e: Throwable) {
                 android.util.Log.e("ProxyService", "Reconnect reset failed", e)
             }
@@ -232,9 +257,38 @@ class ProxyService : Service() {
                     if (raw.isNotEmpty()) {
                         ProxyBridge.updateStatsFromNative(raw)
                         val stats = ProxyBridge.stats.value
+                        val deltaUp = if (stats.bytesUp >= lastTrackedUp) stats.bytesUp - lastTrackedUp else stats.bytesUp
+                        val deltaDown = if (stats.bytesDown >= lastTrackedDown) stats.bytesDown - lastTrackedDown else stats.bytesDown
+                        lastTrackedUp = stats.bytesUp
+                        lastTrackedDown = stats.bytesDown
+                        if (deltaUp > 0L || deltaDown > 0L) {
+                            val isWifi = isCurrentlyOnWifi()
+                            withContext(Dispatchers.IO) {
+                                TrafficHistoryManager.recordTrafficDelta(
+                                    this@ProxyService,
+                                    deltaUp,
+                                    deltaDown,
+                                    isWifi,
+                                )
+                            }
+                        }
+                        if (stats.watchdogRecoveries > lastTrackedWatchdog) {
+                            lastTrackedWatchdog = stats.watchdogRecoveries
+                            withContext(Dispatchers.IO) {
+                                TrafficHistoryManager.recordEvent(
+                                    this@ProxyService,
+                                    "watchdog",
+                                    "Watchdog: авто-восстановление канала (#${stats.watchdogRecoveries})",
+                                )
+                            }
+                        }
                         val summary = buildNotificationSummary(stats)
                         updateNotificationText(summary)
                         ProxyWidgetProvider.requestUpdate(this@ProxyService)
+                        statsPollCount++
+                        if (statsPollCount % 2 == 0) {
+                            ProxyTileService.requestUpdate(this@ProxyService)
+                        }
                     }
                 }
                 delay(STATS_POLL_INTERVAL_MS)
@@ -340,6 +394,11 @@ class ProxyService : Service() {
                     val newArgs = repo.config.value.buildCliArgs()
                     val presetName = if (isWifiNow) getString(R.string.preset_wifi_title) else getString(R.string.preset_mobile_title)
                     ProxyBridge.onLog("[network] Автосмена профиля ($transportLabel) → $presetName")
+                    TrafficHistoryManager.recordEvent(
+                        this@ProxyService,
+                        "profile",
+                        "Автосмена ($transportLabel) → $presetName",
+                    )
                     updateNotificationText(getString(R.string.status_reconnecting))
                     // Suppress the stopSelf() observer while performing an in-place preset switch.
                     proxyStarted = false
@@ -401,10 +460,23 @@ class ProxyService : Service() {
         }
     }
 
+    private fun isCurrentlyOnWifi(): Boolean {
+        return try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+            val active = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(active) ?: return false
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     private fun stopProxy() {
         proxyStarted = false
         stopStatsPoller()
         unregisterNetworkMonitor()
+        TrafficHistoryManager.recordEvent(this, "stop", "Прокси остановлен")
         scope.launch(Dispatchers.IO) {
             try {
                 com.f1ndle.tgwsproxy.keepalive.KeepAliveManager.stopKeepAlive(this@ProxyService)
@@ -479,6 +551,7 @@ class ProxyService : Service() {
         const val ACTION_START = "com.f1ndle.tgwsproxy.START"
         const val ACTION_STOP = "com.f1ndle.tgwsproxy.STOP"
         const val ACTION_RECONNECT = "com.f1ndle.tgwsproxy.RECONNECT"
+        const val ACTION_RESTART = "com.f1ndle.tgwsproxy.RESTART"
         const val EXTRA_ARGS = "args"
         const val DEFAULT_ARGS =
             "--default-domains --cf-balance --pool-size 1 --host 127.0.0.1 --link-ip 127.0.0.1"
@@ -534,6 +607,13 @@ class ProxyService : Service() {
         fun reconnect(context: Context) {
             val intent = Intent(context, ProxyService::class.java).setAction(ACTION_RECONNECT)
             context.startService(intent)
+        }
+
+        fun restart(context: Context, args: String) {
+            val intent = Intent(context, ProxyService::class.java)
+                .setAction(ACTION_RESTART)
+                .putExtra(EXTRA_ARGS, args)
+            ContextCompat.startForegroundService(context, intent)
         }
     }
 }

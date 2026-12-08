@@ -18,6 +18,7 @@ pub struct StatsSnapshot {
     pub started_at_ms: u64,
     pub last_route: String,
     pub last_domain: String,
+    pub watchdog_recoveries: u64,
 }
 
 /// Shared proxy telemetry counters for the active session.
@@ -27,6 +28,8 @@ pub struct ProxyStats {
     active_connections: AtomicUsize,
     total_connections: AtomicU64,
     started_at_ms: AtomicU64,
+    consecutive_ws_failures: AtomicU64,
+    watchdog_recoveries: AtomicU64,
     last_route: StdMutex<String>,
     last_domain: StdMutex<String>,
 }
@@ -66,6 +69,8 @@ impl ProxyStats {
             active_connections: AtomicUsize::new(0),
             total_connections: AtomicU64::new(0),
             started_at_ms: AtomicU64::new(0),
+            consecutive_ws_failures: AtomicU64::new(0),
+            watchdog_recoveries: AtomicU64::new(0),
             last_route: StdMutex::new(String::new()),
             last_domain: StdMutex::new(String::new()),
         }
@@ -78,6 +83,8 @@ impl ProxyStats {
         self.active_connections.store(0, Ordering::Relaxed);
         self.total_connections.store(0, Ordering::Relaxed);
         self.started_at_ms.store(now_epoch_ms(), Ordering::Relaxed);
+        self.consecutive_ws_failures.store(0, Ordering::Relaxed);
+        self.watchdog_recoveries.store(0, Ordering::Relaxed);
         if let Ok(mut route) = self.last_route.lock() {
             route.clear();
         }
@@ -116,6 +123,9 @@ impl ProxyStats {
 
     /// Record the most recently established upstream route and endpoint label.
     pub fn record_route(&self, route: &str, domain: &str) {
+        if !route.starts_with("TCP") {
+            self.consecutive_ws_failures.store(0, Ordering::Relaxed);
+        }
         if let Ok(mut guard) = self.last_route.lock()
             && *guard != route
         {
@@ -127,6 +137,24 @@ impl ProxyStats {
         {
             guard.clear();
             guard.push_str(domain);
+        }
+    }
+
+    /// Increment consecutive WebSocket failure counter for watchdog tracking.
+    #[inline]
+    pub fn record_ws_failure(&self) {
+        self.consecutive_ws_failures.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Read and reset consecutive WS failure count if at or above `threshold`.
+    pub fn take_watchdog_trigger(&self, threshold: u64) -> Option<u64> {
+        let cur = self.consecutive_ws_failures.load(Ordering::Relaxed);
+        if cur >= threshold {
+            self.consecutive_ws_failures.store(0, Ordering::Relaxed);
+            self.watchdog_recoveries.fetch_add(1, Ordering::Relaxed);
+            Some(cur)
+        } else {
+            None
         }
     }
 
@@ -158,6 +186,7 @@ impl ProxyStats {
             started_at_ms: self.started_at_ms.load(Ordering::Relaxed),
             last_route,
             last_domain,
+            watchdog_recoveries: self.watchdog_recoveries.load(Ordering::Relaxed),
         }
     }
 }

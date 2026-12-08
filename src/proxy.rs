@@ -1099,6 +1099,7 @@ impl Route<'_> {
                 ));
             }
         } else {
+            STATS.record_ws_failure();
             warn!(
                 "[{}] DC{}{} CF proxy failed (all configured domains)",
                 self.label, self.dc, self.media
@@ -1218,6 +1219,7 @@ impl Route<'_> {
             return Some(ws);
         }
 
+        STATS.record_ws_failure();
         self.cool_down_ws(attempt.all_redirects);
 
         // Only a TCP connect that ran out the clock says the address itself is
@@ -2343,6 +2345,8 @@ async fn handle_socks5_stream(
             .await;
             if ws.is_some() {
                 STATS.record_route(route_label, domain.as_deref().unwrap_or("cloudflare"));
+            } else {
+                STATS.record_ws_failure();
             }
             ws_stream = ws;
         }

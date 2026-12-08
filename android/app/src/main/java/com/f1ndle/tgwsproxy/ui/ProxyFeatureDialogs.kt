@@ -67,6 +67,7 @@ import com.f1ndle.tgwsproxy.ProxyStatsData
 import com.f1ndle.tgwsproxy.QrCodeGenerator
 import com.f1ndle.tgwsproxy.R
 import com.f1ndle.tgwsproxy.SpeedSample
+import com.f1ndle.tgwsproxy.SpeedTestReport
 import kotlinx.coroutines.delay
 
 @Composable
@@ -502,6 +503,10 @@ private fun PresetChipCard(
 internal fun DiagnosticsDialog(
     isRunning: Boolean,
     results: List<ProbeResult>,
+    isRunningSpeedTest: Boolean,
+    speedTestReport: SpeedTestReport?,
+    onRunSpeedTest: () -> Unit,
+    onOpenCfScanner: () -> Unit,
     onRetry: () -> Unit,
     onSelectDomain: (String) -> Unit,
     onAutoSelectBest: () -> Unit,
@@ -647,7 +652,7 @@ internal fun DiagnosticsDialog(
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(250.dp),
+                            .height(210.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(nodeResults) { item ->
@@ -726,6 +731,117 @@ internal fun DiagnosticsDialog(
                                 }
                             }
                         }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                // Speed / DPI-Shaping Test Strip
+                if (isRunningSpeedTest) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(colors.background)
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            color = colors.accent,
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Text(
+                            text = stringResource(R.string.speed_test_running),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = colors.textSecondary,
+                                fontSize = 11.sp,
+                            ),
+                        )
+                    }
+                } else if (speedTestReport != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (speedTestReport.ok && !speedTestReport.throttled) {
+                                    colors.statusGreen.copy(alpha = 0.14f)
+                                } else {
+                                    colors.statusRed.copy(alpha = 0.14f)
+                                },
+                            )
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            text = if (speedTestReport.ok) {
+                                stringResource(
+                                    R.string.speed_test_ok_header,
+                                    speedTestReport.speedKbps,
+                                    speedTestReport.rttMs,
+                                )
+                            } else {
+                                speedTestReport.detail
+                            },
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                color = if (speedTestReport.ok && !speedTestReport.throttled) colors.statusGreen else colors.statusRed,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                            ),
+                        )
+                        if (speedTestReport.ok) {
+                            Text(
+                                text = if (speedTestReport.throttled) {
+                                    stringResource(R.string.speed_test_throttled_warn)
+                                } else {
+                                    stringResource(R.string.speed_test_clean_ok)
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = colors.textSecondary,
+                                    fontSize = 10.sp,
+                                ),
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = onRunSpeedTest,
+                        enabled = !isRunningSpeedTest,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(34.dp),
+                        shape = RoundedCornerShape(9.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.speed_test_btn),
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenCfScanner()
+                        },
+                        modifier = Modifier.height(34.dp),
+                        shape = RoundedCornerShape(9.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.quick_tools_scanner),
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                        )
                     }
                 }
             }

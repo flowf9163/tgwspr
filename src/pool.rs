@@ -350,6 +350,33 @@ impl WsPool {
         debug!("WS pool warmup complete");
     }
 
+    /// Pre-warm 1 Cloudflare proxy connection each for Telegram's primary
+    /// chat/media data centers (DC2 and DC4) so first messages open instantly.
+    pub async fn warmup_cf(self: &Arc<Self>, config: &Config) {
+        if self.pool_size == 0 {
+            return;
+        }
+        let Some(first_domain) = config.cf_domains.first() else {
+            return;
+        };
+        let connect_timeout = Duration::from_secs(config.cf_connect_timeout.clamp(3, 8));
+        for dc in [2u32, 4u32] {
+            let record = format!("kws{dc}.{first_domain}");
+            let target = CfTarget {
+                tier: CfTier::Proxy,
+                dc,
+                is_media: false,
+                dst: String::new(),
+                domain: record,
+                skip_tls_verify: config.skip_tls_verify,
+                connect_timeout,
+                cf_no_tls: config.cf_no_tls,
+            };
+            self.cf_prefetch(target);
+        }
+        debug!("CF preconnect warmup scheduled for DC2 and DC4 via {}", first_domain);
+    }
+
     /// Drop all idle pooled connections (both direct and Cloudflare).
     ///
     /// Called on network interface changes or explicit reconnect requests so

@@ -22,6 +22,7 @@ data class ProxyStatsData(
     val lastDomain: String = "",
     val speedUpBps: Long = 0L,
     val speedDownBps: Long = 0L,
+    val watchdogRecoveries: Long = 0L,
 )
 
 /**
@@ -101,6 +102,7 @@ object ProxyBridge {
         val startedAtMs = parts[4].toLongOrNull() ?: 0L
         val route = parts[5].trim()
         val domain = parts[6].trim()
+        val watchdogRecoveries = if (parts.size >= 8) parts[7].toLongOrNull() ?: 0L else 0L
 
         val prev = _stats.value
         val dtMs = if (lastStatsSampleAtMs > 0L) (nowMs - lastStatsSampleAtMs).coerceAtLeast(1L) else 0L
@@ -126,6 +128,7 @@ object ProxyBridge {
             lastDomain = domain,
             speedUpBps = speedUp,
             speedDownBps = speedDown,
+            watchdogRecoveries = watchdogRecoveries,
         )
         val updatedHistory = (_speedHistory.value + SpeedSample(downBps = speedDown, upBps = speedUp))
             .takeLast(MAX_SPEED_SAMPLES)

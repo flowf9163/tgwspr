@@ -44,6 +44,12 @@ object NativeProxy {
     external fun nativeRunCheck(args: String): String?
 
     @JvmStatic
+    external fun nativeScanCfIps(args: String): String?
+
+    @JvmStatic
+    external fun nativeRunSpeedTest(args: String): String?
+
+    @JvmStatic
     fun onNativeLog(line: String) {
         ProxyBridge.onLog(line)
     }

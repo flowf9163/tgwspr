@@ -55,8 +55,9 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         _state.value = UpdateUiState.Checking
+        val channel = ProxySettingsRepository.getUpdateChannel(getApplication())
         viewModelScope.launch {
-            checker.checkForUpdate(installedCode)
+            checker.checkForUpdate(installedCode, channel)
                 .onSuccess { info ->
                     preferences.edit()
                         .putLong(KEY_LAST_CHECK, System.currentTimeMillis())

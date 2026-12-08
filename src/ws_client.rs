@@ -16,6 +16,7 @@
 //! used — matching the Python reference implementation which always passes
 //! `verify_mode = CERT_NONE`.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -1022,6 +1023,26 @@ pub async fn ws_recv(ws: &mut TgWsStream) -> Option<Vec<u8>> {
 // sharing one across connections is the intended usage.
 static VERIFYING_CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
 static NO_VERIFY_CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
+static VERIFYING_FRAG_CONFIGS: OnceLock<[Arc<rustls::ClientConfig>; 4]> = OnceLock::new();
+static NO_VERIFY_FRAG_CONFIGS: OnceLock<[Arc<rustls::ClientConfig>; 4]> = OnceLock::new();
+static TLS_FRAG_ENABLED: AtomicBool = AtomicBool::new(false);
+
+const TLS_FRAG_SIZES: [usize; 4] = [48, 56, 64, 76];
+
+/// Toggle randomized TLS record fragmentation (48–76 bytes) for outgoing TLS
+/// handshakes to split ClientHello SNI across multiple records against DPI.
+pub fn set_tls_fragmentation(enabled: bool) {
+    TLS_FRAG_ENABLED.store(enabled, Ordering::Relaxed);
+}
+
+/// Shared TLS client config for internal callers (e.g. throughput tests).
+pub(crate) fn tls_client_config(skip_verify: bool) -> Arc<rustls::ClientConfig> {
+    if skip_verify {
+        no_verify_rustls_config()
+    } else {
+        verifying_rustls_config()
+    }
+}
 
 /// How many TLS sessions to keep for resumption — `rustls`'s own default,
 /// stated explicitly because it is easy to assume it is oversized and shrink
@@ -1053,22 +1074,40 @@ fn build_tls_connector(skip_verify: bool) -> Connector {
     Connector::Rustls(config)
 }
 
+fn build_verifying_config(max_fragment_size: Option<usize>) -> Arc<rustls::ClientConfig> {
+    let mut root_store = rustls::RootCertStore::empty();
+    root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+
+    let mut config = rustls::ClientConfig::builder()
+        .with_root_certificates(root_store)
+        .with_no_client_auth();
+    config.resumption = rustls::client::Resumption::in_memory_sessions(TLS_SESSION_CACHE_SIZE);
+    config.max_fragment_size = max_fragment_size;
+    Arc::new(config)
+}
+
+fn build_no_verify_config(max_fragment_size: Option<usize>) -> Arc<rustls::ClientConfig> {
+    let mut config = rustls::ClientConfig::builder()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(NoVerifier))
+        .with_no_client_auth();
+    config.resumption = rustls::client::Resumption::in_memory_sessions(TLS_SESSION_CACHE_SIZE);
+    config.max_fragment_size = max_fragment_size;
+    Arc::new(config)
+}
+
 /// The shared certificate-verifying client config, using the bundled WebPKI
 /// root store.
 fn verifying_rustls_config() -> Arc<rustls::ClientConfig> {
+    if TLS_FRAG_ENABLED.load(Ordering::Relaxed) {
+        let configs = VERIFYING_FRAG_CONFIGS.get_or_init(|| {
+            std::array::from_fn(|i| build_verifying_config(Some(TLS_FRAG_SIZES[i])))
+        });
+        let idx = rand::random::<usize>() % configs.len();
+        return configs[idx].clone();
+    }
     VERIFYING_CONFIG
-        .get_or_init(|| {
-            let mut root_store = rustls::RootCertStore::empty();
-            root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-
-            let mut config = rustls::ClientConfig::builder()
-                .with_root_certificates(root_store)
-                .with_no_client_auth();
-            config.resumption =
-                rustls::client::Resumption::in_memory_sessions(TLS_SESSION_CACHE_SIZE);
-
-            Arc::new(config)
-        })
+        .get_or_init(|| build_verifying_config(None))
         .clone()
 }
 
@@ -1078,17 +1117,15 @@ fn verifying_rustls_config() -> Arc<rustls::ClientConfig> {
 /// presented by Telegram can never match a fronted (spoofed) SNI hostname, so
 /// hostname verification would fail even for an otherwise-legitimate server.
 fn no_verify_rustls_config() -> Arc<rustls::ClientConfig> {
+    if TLS_FRAG_ENABLED.load(Ordering::Relaxed) {
+        let configs = NO_VERIFY_FRAG_CONFIGS.get_or_init(|| {
+            std::array::from_fn(|i| build_no_verify_config(Some(TLS_FRAG_SIZES[i])))
+        });
+        let idx = rand::random::<usize>() % configs.len();
+        return configs[idx].clone();
+    }
     NO_VERIFY_CONFIG
-        .get_or_init(|| {
-            let mut config = rustls::ClientConfig::builder()
-                .dangerous()
-                .with_custom_certificate_verifier(Arc::new(NoVerifier))
-                .with_no_client_auth();
-            config.resumption =
-                rustls::client::Resumption::in_memory_sessions(TLS_SESSION_CACHE_SIZE);
-
-            Arc::new(config)
-        })
+        .get_or_init(|| build_no_verify_config(None))
         .clone()
 }
 

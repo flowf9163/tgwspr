@@ -160,12 +160,17 @@ internal fun DohDialog(
 @Composable
 internal fun CfIpDialog(
     currentValue: String,
+    remoteIps: List<String>,
+    onOpenScanner: () -> Unit,
     onSave: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = LocalAppColors.current
     var input by remember { mutableStateOf(currentValue) }
-    val presets = listOf("104.16.132.229", "172.67.74.226", "162.159.135.42")
+    val presets = remember(remoteIps) {
+        if (remoteIps.isNotEmpty()) remoteIps.take(4)
+        else listOf("104.16.132.229", "172.67.74.226", "162.159.135.42")
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -197,7 +202,7 @@ internal fun CfIpDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    presets.forEach { ip ->
+                    presets.take(3).forEach { ip ->
                         OutlinedButton(
                             onClick = { input = ip },
                             modifier = Modifier.weight(1f),
@@ -207,6 +212,23 @@ internal fun CfIpDialog(
                             Text(ip.substringBeforeLast("."), fontSize = 10.sp, maxLines = 1)
                         }
                     }
+                }
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        onDismiss()
+                        onOpenScanner()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.buttonBackground),
+                ) {
+                    Text(
+                        text = stringResource(R.string.cf_ip_open_scanner),
+                        color = colors.accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
                 if (input.isNotBlank()) {
                     Spacer(Modifier.height(8.dp))

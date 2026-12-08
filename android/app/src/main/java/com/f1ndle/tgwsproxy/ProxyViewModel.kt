@@ -120,10 +120,51 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
 
     private val quotesManager = com.f1ndle.tgwsproxy.quotes.QuotesManager(application)
     private val newsManager = com.f1ndle.tgwsproxy.news.NewsManager(application)
+    private val noticeManager = NoticeManager(application)
 
     val showWelcomeBanner: StateFlow<Boolean> = repository.showWelcomeBanner
     val newsPosts = newsManager.posts
     val latestNewsPost = newsManager.latestPost
+    val serverNotice = noticeManager.notice
+    val remoteCfIps = noticeManager.remoteCfIps
+    val dailyTraffic = TrafficHistoryManager.daily
+    val eventLog = TrafficHistoryManager.events
+
+    private val _selectedTab = MutableStateFlow(0)
+    val selectedTab: StateFlow<Int> = _selectedTab.asStateFlow()
+
+    private val _savedProfiles = MutableStateFlow<List<SavedProfile>>(emptyList())
+    val savedProfiles: StateFlow<List<SavedProfile>> = _savedProfiles.asStateFlow()
+
+    private val _showProfilesDialog = MutableStateFlow(false)
+    val showProfilesDialog: StateFlow<Boolean> = _showProfilesDialog.asStateFlow()
+
+    private val _showHistoryDialog = MutableStateFlow(false)
+    val showHistoryDialog: StateFlow<Boolean> = _showHistoryDialog.asStateFlow()
+
+    private val _showAutomationDialog = MutableStateFlow(false)
+    val showAutomationDialog: StateFlow<Boolean> = _showAutomationDialog.asStateFlow()
+
+    private val _showDisguiseDialog = MutableStateFlow(false)
+    val showDisguiseDialog: StateFlow<Boolean> = _showDisguiseDialog.asStateFlow()
+
+    private val _showUpdateChannelDialog = MutableStateFlow(false)
+    val showUpdateChannelDialog: StateFlow<Boolean> = _showUpdateChannelDialog.asStateFlow()
+
+    private val _showCfScannerDialog = MutableStateFlow(false)
+    val showCfScannerDialog: StateFlow<Boolean> = _showCfScannerDialog.asStateFlow()
+
+    private val _isScanningCfIps = MutableStateFlow(false)
+    val isScanningCfIps: StateFlow<Boolean> = _isScanningCfIps.asStateFlow()
+
+    private val _cfScanResults = MutableStateFlow<List<CfIpScanResult>>(emptyList())
+    val cfScanResults: StateFlow<List<CfIpScanResult>> = _cfScanResults.asStateFlow()
+
+    private val _isRunningSpeedTest = MutableStateFlow(false)
+    val isRunningSpeedTest: StateFlow<Boolean> = _isRunningSpeedTest.asStateFlow()
+
+    private val _speedTestReport = MutableStateFlow<SpeedTestReport?>(null)
+    val speedTestReport: StateFlow<SpeedTestReport?> = _speedTestReport.asStateFlow()
 
     private val _showAllNewsDialog = MutableStateFlow(false)
     val showAllNewsDialog: StateFlow<Boolean> = _showAllNewsDialog.asStateFlow()
@@ -144,6 +185,8 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
         ProxyBridge.syncFromNative()
         refreshLanIp()
         refreshBatteryStatus()
+        refreshHistory()
+        _savedProfiles.value = ProfilesManager.loadProfiles(application)
         com.f1ndle.tgwsproxy.keepalive.ShizukuHelper.init {
             refreshKeepAliveStatus()
         }
@@ -160,6 +203,12 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             newsManager.syncNews()
+        }
+        viewModelScope.launch {
+            noticeManager.syncNotice()
+        }
+        viewModelScope.launch {
+            noticeManager.syncRemoteCfIps()
         }
         viewModelScope.launch {
             ProxyBridge.logs.collect { line ->
@@ -745,6 +794,174 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
             refreshBatteryStatus()
         }
         _showBatteryGuideDialog.value = show
+    }
+
+    fun selectTab(index: Int) {
+        _selectedTab.value = index.coerceIn(0, 1)
+    }
+
+    fun dismissServerNotice() {
+        noticeManager.dismissCurrent()
+    }
+
+    fun refreshHistory() {
+        TrafficHistoryManager.load(getApplication())
+    }
+
+    fun clearHistory() {
+        TrafficHistoryManager.clearAll(getApplication())
+        ProxyBridge.reportMessage(getApplication<Application>().getString(R.string.history_cleared))
+    }
+
+    fun setShowProfilesDialog(show: Boolean) {
+        if (show) {
+            _savedProfiles.value = ProfilesManager.loadProfiles(getApplication())
+        }
+        _showProfilesDialog.value = show
+    }
+
+    fun saveCurrentProfile(name: String) {
+        val app = getApplication<Application>()
+        _savedProfiles.value = ProfilesManager.saveCurrentAsProfile(app, name, config.value)
+        ProxyBridge.reportMessage(app.getString(R.string.profile_saved, name.trim()))
+    }
+
+    fun applySavedProfile(profile: SavedProfile) {
+        val app = getApplication<Application>()
+        repository.applyProfile(profile)
+        TrafficHistoryManager.recordEvent(app, "profile", "Профиль → ${profile.name}")
+        _showProfilesDialog.value = false
+        if (running.value) {
+            restartIfRunning()
+            ProxyBridge.reportMessage(app.getString(R.string.profile_applied_restarting, profile.name))
+        } else {
+            ProxyBridge.reportMessage(app.getString(R.string.profile_applied, profile.name))
+        }
+    }
+
+    fun deleteSavedProfile(id: String) {
+        _savedProfiles.value = ProfilesManager.deleteProfile(getApplication(), id)
+    }
+
+    fun setShowHistoryDialog(show: Boolean) {
+        if (show) refreshHistory()
+        _showHistoryDialog.value = show
+    }
+
+    fun setShowAutomationDialog(show: Boolean) {
+        _showAutomationDialog.value = show
+    }
+
+    fun setShowDisguiseDialog(show: Boolean) {
+        _showDisguiseDialog.value = show
+    }
+
+    fun setShowUpdateChannelDialog(show: Boolean) {
+        _showUpdateChannelDialog.value = show
+    }
+
+    fun setShowCfScannerDialog(show: Boolean) {
+        _showCfScannerDialog.value = show
+    }
+
+    fun openCfScannerAndRun() {
+        _showCfScannerDialog.value = true
+        if (!_isScanningCfIps.value) {
+            runCfIpScan()
+        }
+    }
+
+    fun runCfIpScan() {
+        if (_isScanningCfIps.value) return
+        viewModelScope.launch {
+            _isScanningCfIps.value = true
+            _cfScanResults.value = emptyList()
+            val args = config.value.buildCliArgs()
+            val results = withContext(Dispatchers.IO) {
+                try {
+                    val raw = NativeProxy.nativeScanCfIps(args).orEmpty()
+                    DiagnosticsParser.parseCfScanTsv(raw)
+                } catch (e: Throwable) {
+                    listOf(
+                        CfIpScanResult(
+                            ip = "error",
+                            ok = false,
+                            latencyMs = null,
+                            detail = e.message ?: "Ошибка сканирования",
+                        ),
+                    )
+                }
+            }
+            _cfScanResults.value = results
+            _isScanningCfIps.value = false
+        }
+    }
+
+    fun selectScannedCfIp(ip: String) {
+        _showCfScannerDialog.value = false
+        updateCfIp(ip)
+        val app = getApplication<Application>()
+        ProxyBridge.reportMessage(app.getString(R.string.cf_scanner_ip_applied, ip))
+    }
+
+    fun runSpeedTest() {
+        if (_isRunningSpeedTest.value) return
+        viewModelScope.launch {
+            _isRunningSpeedTest.value = true
+            _speedTestReport.value = null
+            val args = config.value.buildCliArgs()
+            val report = withContext(Dispatchers.IO) {
+                try {
+                    val raw = NativeProxy.nativeRunSpeedTest(args).orEmpty()
+                    DiagnosticsParser.parseSpeedTestTsv(raw)
+                } catch (e: Throwable) {
+                    SpeedTestReport(
+                        ok = false,
+                        rttMs = 0L,
+                        speedKbps = 0L,
+                        bytesDownloaded = 0L,
+                        throttled = false,
+                        detail = e.message ?: "Ошибка теста скорости",
+                    )
+                }
+            }
+            _speedTestReport.value = report
+            _isRunningSpeedTest.value = false
+        }
+    }
+
+    fun updateWatchdogEnabled(enabled: Boolean) {
+        repository.updateWatchdogEnabled(enabled)
+        if (running.value) restartIfRunning()
+    }
+
+    fun updatePreconnectEnabled(enabled: Boolean) {
+        repository.updatePreconnectEnabled(enabled)
+        if (running.value) restartIfRunning()
+    }
+
+    fun updatePreferIpv6(enabled: Boolean) {
+        repository.updatePreferIpv6(enabled)
+        if (running.value) restartIfRunning()
+    }
+
+    fun updateTlsFragEnabled(enabled: Boolean) {
+        repository.updateTlsFragEnabled(enabled)
+        if (running.value) restartIfRunning()
+    }
+
+    fun updateCompactMode(enabled: Boolean) = repository.updateCompactMode(enabled)
+    fun updateHideFromRecents(enabled: Boolean) = repository.updateHideFromRecents(enabled)
+
+    fun updateDisguiseMode(mode: String) {
+        val app = getApplication<Application>()
+        repository.updateDisguiseMode(mode)
+        AppDisguiseHelper.applyDisguise(app, mode)
+        ProxyBridge.reportMessage(app.getString(R.string.disguise_applied_hint))
+    }
+
+    fun updateUpdateChannel(channel: String) {
+        repository.updateUpdateChannel(channel)
     }
 
     fun clearLogs() {
