@@ -1103,7 +1103,7 @@ fn verifying_rustls_config() -> Arc<rustls::ClientConfig> {
         let configs = VERIFYING_FRAG_CONFIGS.get_or_init(|| {
             std::array::from_fn(|i| build_verifying_config(Some(TLS_FRAG_SIZES[i])))
         });
-        let idx = rand::random::<usize>() % configs.len();
+        let idx = (rand::random::<u8>() as usize) % configs.len();
         return configs[idx].clone();
     }
     VERIFYING_CONFIG
@@ -1121,7 +1121,7 @@ fn no_verify_rustls_config() -> Arc<rustls::ClientConfig> {
         let configs = NO_VERIFY_FRAG_CONFIGS.get_or_init(|| {
             std::array::from_fn(|i| build_no_verify_config(Some(TLS_FRAG_SIZES[i])))
         });
-        let idx = rand::random::<usize>() % configs.len();
+        let idx = (rand::random::<u8>() as usize) % configs.len();
         return configs[idx].clone();
     }
     NO_VERIFY_CONFIG
