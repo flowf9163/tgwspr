@@ -140,7 +140,7 @@ data class ProxyConfigData(
 
         if (defaultDomains) {
             parts.add("--domains-url")
-            parts.add(OTA_DOMAINS_URL)
+            parts.add(ProxySettingsRepository.OTA_DOMAINS_URL)
             parts.add("--default-domains")
         }
 
