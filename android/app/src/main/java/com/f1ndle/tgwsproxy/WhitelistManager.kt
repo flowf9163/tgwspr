@@ -30,24 +30,13 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-enum class WhitelistMode(val prefValue: String) {
-    AUTO_MOBILE("auto_mobile"),
-    ALWAYS("always"),
-    OFF("off");
-
-    companion object {
-        fun fromPref(raw: String?): WhitelistMode =
-            entries.firstOrNull { it.prefValue == raw } ?: AUTO_MOBILE
-    }
-}
-
 data class WhitelistUiState(
     val hasSubscription: Boolean = false,
     val isExpired: Boolean = false,
     val isTrial: Boolean = false,
     val planName: String = "",
     val expiresAt: Long = 0L,
-    val mode: WhitelistMode = WhitelistMode.AUTO_MOBILE,
+    val enabled: Boolean = false,
     val tunnelActiveNow: Boolean = false,
     val onMobileNetwork: Boolean = false,
     val directVpnRunning: Boolean = false,
@@ -58,8 +47,8 @@ data class WhitelistUiState(
     val isActiveAndEnabled: Boolean
         get() = hasSubscription && !isExpired && tunnelActiveNow
 
-    val isModeEnabled: Boolean
-        get() = hasSubscription && !isExpired && mode != WhitelistMode.OFF
+    val isEnabled: Boolean
+        get() = hasSubscription && !isExpired && enabled
 
     fun formattedExpiry(): String {
         if (expiresAt <= 0L) return ""
@@ -77,18 +66,22 @@ private data class VaultRecord(
     val planCode: String,
     val planName: String,
     val isTrial: Boolean,
-    val transportJson: String,
+    val sealedTransport: String,
 )
 
 /**
  * Manages paid / trial whitelist-bypass subscriptions, Keystore encryption,
- * split hardware fingerprinting (Widevine + AndroidID), and Wi-Fi / Mobile auto-switching.
+ * split hardware fingerprinting (Widevine + AndroidID), native HMAC request signing,
+ * and strict mobile-network-only activation.
  *
  * Security design:
  * - Zero transport endpoints, paths, or UUIDs exist in APK or source code.
- * - Transport config is fetched only after server-verified activation/status
- *   and stored encrypted via Android Keystore (AES-256-GCM).
- * - Passed to Rust strictly in-memory via [NativeProxy.nativeSetWhitelistConfig].
+ * - API requests are authenticated with native Rust HMAC-SHA256 headers
+ *   (`X-Client-Ts`, `X-Client-Nonce`, `X-Client-Sig`).
+ * - Server returns an authenticated, device-bound `sealed_transport` blob
+ *   which is stored inside Android Keystore (AES-256-GCM) and unsealed strictly
+ *   inside native Rust RAM via [NativeProxy.nativeSetWhitelistSealedConfig].
+ * - Whitelist bypass activates STRICTLY on mobile cellular networks (never on Wi-Fi).
  */
 object WhitelistManager {
     private const val API_BASE = "https://ota.f1ndle.biz/api/sub"
@@ -98,7 +91,7 @@ object WhitelistManager {
     private const val PREFS_NAME = "tgws_wl_vault"
     private const val KEY_BLOB = "enc_blob"
     private const val KEY_ENABLED = "wl_enabled"
-    private const val KEY_MODE = "wl_mode"
+    private const val KEY_MODE_LEGACY = "wl_mode"
     private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
     private const val KEY_ALIAS = "tgws_wl_vault_v1"
 
@@ -162,7 +155,7 @@ object WhitelistManager {
     }
 
     /**
-     * Returns true when the device is on mobile cellular data (no Wi-Fi or Ethernet).
+     * Returns true ONLY when the device is on mobile cellular data (no Wi-Fi or Ethernet).
      * Inspects underlying non-VPN networks so our own per-app Telegram VPN does not
      * mask the real Wi-Fi / cellular transport.
      */
@@ -194,7 +187,8 @@ object WhitelistManager {
                 val activeCaps = cm.getNetworkCapabilities(cm.activeNetwork)
                 activeCaps != null &&
                     activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
-                    !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                    !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                    !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
             }
         } catch (_: Throwable) {
             false
@@ -245,12 +239,13 @@ object WhitelistManager {
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    private fun readSavedMode(context: Context): WhitelistMode {
+    private fun readSavedEnabled(context: Context): Boolean {
         val p = prefs(context)
-        val raw = p.getString(KEY_MODE, null)
-        if (raw != null) return WhitelistMode.fromPref(raw)
-        // Migrate legacy boolean pref
-        return if (p.getBoolean(KEY_ENABLED, false)) WhitelistMode.AUTO_MOBILE else WhitelistMode.OFF
+        if (p.contains(KEY_ENABLED)) {
+            return p.getBoolean(KEY_ENABLED, false)
+        }
+        val legacyMode = p.getString(KEY_MODE_LEGACY, null)
+        return legacyMode == "auto_mobile" || legacyMode == "always"
     }
 
     private fun readVault(context: Context): VaultRecord? {
@@ -259,36 +254,37 @@ object WhitelistManager {
         return try {
             val obj = JSONObject(jsonStr)
             val token = obj.optString("session_token", "")
-            val transport = obj.optString("transport_json", "")
-            if (token.isBlank() || transport.isBlank()) return null
+            if (token.isBlank()) return null
+            // Sealed blob (empty on legacy pre-hardening vaults until next /status sync)
+            val sealed = obj.optString("sealed_transport", "")
             VaultRecord(
                 sessionToken = token,
                 expiresAt = obj.optLong("expires_at", 0L),
                 planCode = obj.optString("plan_code", ""),
                 planName = obj.optString("plan_name", ""),
                 isTrial = obj.optBoolean("is_trial", false),
-                transportJson = transport,
+                sealedTransport = sealed,
             )
         } catch (_: Throwable) {
             null
         }
     }
 
-    private fun saveVault(context: Context, record: VaultRecord, mode: WhitelistMode? = null) {
+    private fun saveVault(context: Context, record: VaultRecord, enabled: Boolean? = null) {
         val obj = JSONObject().apply {
             put("session_token", record.sessionToken)
             put("expires_at", record.expiresAt)
             put("plan_code", record.planCode)
             put("plan_name", record.planName)
             put("is_trial", record.isTrial)
-            put("transport_json", record.transportJson)
+            put("sealed_transport", record.sealedTransport)
         }
         val enc = encrypt(obj.toString())
         prefs(context).edit().apply {
             putString(KEY_BLOB, enc)
-            if (mode != null) {
-                putString(KEY_MODE, mode.prefValue)
-                putBoolean(KEY_ENABLED, mode != WhitelistMode.OFF)
+            remove(KEY_MODE_LEGACY)
+            if (enabled != null) {
+                putBoolean(KEY_ENABLED, enabled)
             }
         }.apply()
     }
@@ -296,10 +292,10 @@ object WhitelistManager {
     fun clearVault(context: Context) {
         prefs(context).edit()
             .remove(KEY_BLOB)
-            .putString(KEY_MODE, WhitelistMode.OFF.prefValue)
+            .remove(KEY_MODE_LEGACY)
             .putBoolean(KEY_ENABLED, false)
             .apply()
-        runCatching { NativeProxy.nativeSetWhitelistConfig(false, "") }
+        runCatching { NativeProxy.nativeSetWhitelistSealedConfig(false, "", "") }
         TgDirectVpnService.stop(context)
         notifyChanged()
     }
@@ -311,26 +307,24 @@ object WhitelistManager {
     fun readUiState(context: Context): WhitelistUiState {
         val now = System.currentTimeMillis() / 1000L
         val onMobile = isOnMobileCellularOnly(context)
-        val vpnOn = TgDirectVpnService.isRunning || runCatching { NativeProxy.nativeIsTunRunning() }.getOrDefault(false)
+        val vpnOn = TgDirectVpnService.isRunning ||
+            runCatching { NativeProxy.nativeIsTunRunning() }.getOrDefault(false)
         val rec = readVault(context) ?: return WhitelistUiState(
             onMobileNetwork = onMobile,
             directVpnRunning = vpnOn,
         )
         val expired = rec.expiresAt in 1..now
         val active = rec.expiresAt > now
-        val mode = if (active) readSavedMode(context) else WhitelistMode.OFF
-        val tunnelNow = active && when (mode) {
-            WhitelistMode.ALWAYS -> true
-            WhitelistMode.AUTO_MOBILE -> onMobile
-            WhitelistMode.OFF -> false
-        }
+        val enabled = active && readSavedEnabled(context)
+        // Strictly mobile-cellular only — never active on Wi-Fi / Ethernet.
+        val tunnelNow = enabled && onMobile && rec.sealedTransport.isNotBlank()
         return WhitelistUiState(
             hasSubscription = active,
             isExpired = expired,
             isTrial = rec.isTrial,
             planName = rec.planName,
             expiresAt = rec.expiresAt,
-            mode = mode,
+            enabled = enabled,
             tunnelActiveNow = tunnelNow,
             onMobileNetwork = onMobile,
             directVpnRunning = vpnOn,
@@ -338,43 +332,60 @@ object WhitelistManager {
     }
 
     /**
-     * Evaluate current subscription + mode + network (Wi-Fi vs Mobile) and push
-     * the right config into Rust RAM. Returns true if VLESS+XHTTP is active right now.
+     * Evaluate current subscription + toggle + network (strictly mobile cellular only)
+     * and unseal/load the transport inside native Rust RAM.
+     * Returns true if VLESS+XHTTP is active right now.
      */
     fun applyToNative(context: Context): Boolean {
         val now = System.currentTimeMillis() / 1000L
         val rec = readVault(context)
-        val mode = readSavedMode(context)
+        val enabled = readSavedEnabled(context)
         val onMobile = isOnMobileCellularOnly(context)
         val shouldEnable = rec != null &&
             rec.expiresAt > now &&
-            rec.transportJson.isNotBlank() &&
-            when (mode) {
-                WhitelistMode.ALWAYS -> true
-                WhitelistMode.AUTO_MOBILE -> onMobile
-                WhitelistMode.OFF -> false
-            }
+            rec.sealedTransport.isNotBlank() &&
+            enabled &&
+            onMobile
 
         if (shouldEnable) {
+            val devHash = getDeviceHash(context)
             val err = runCatching {
-                NativeProxy.nativeSetWhitelistConfig(true, rec!!.transportJson)
+                NativeProxy.nativeSetWhitelistSealedConfig(true, rec!!.sealedTransport, devHash)
             }.getOrElse { it.message ?: "native error" }
             return err == null
         }
-        runCatching { NativeProxy.nativeSetWhitelistConfig(false, "") }
+        runCatching { NativeProxy.nativeSetWhitelistSealedConfig(false, "", "") }
         return false
     }
 
-    fun setMode(context: Context, mode: WhitelistMode): WhitelistUiState {
+    fun setEnabled(context: Context, enabled: Boolean): WhitelistUiState {
         val state = readUiState(context)
-        val effective = if (state.hasSubscription && !state.isExpired) mode else WhitelistMode.OFF
+        val effective = enabled && state.hasSubscription && !state.isExpired
         prefs(context).edit()
-            .putString(KEY_MODE, effective.prefValue)
-            .putBoolean(KEY_ENABLED, effective != WhitelistMode.OFF)
+            .remove(KEY_MODE_LEGACY)
+            .putBoolean(KEY_ENABLED, effective)
             .apply()
         applyToNative(context)
         notifyChanged()
         return readUiState(context)
+    }
+
+    private fun buildSignedHeaders(
+        action: String,
+        subject: String,
+        deviceHash: String,
+        widevineHash: String,
+    ): Map<String, String>? {
+        val raw = runCatching {
+            NativeProxy.nativeSignSubRequest(action, subject, deviceHash, widevineHash)
+        }.getOrNull() ?: return null
+        val parts = raw.split("|")
+        if (parts.size != 3 || parts.any { it.isBlank() }) return null
+        return mapOf(
+            "X-Client-Ts" to parts[0],
+            "X-Client-Nonce" to parts[1],
+            "X-Client-Sig" to parts[2],
+        )
     }
 
     suspend fun activateCode(context: Context, rawCode: String): WhitelistUiState =
@@ -385,13 +396,19 @@ object WhitelistManager {
                     errorMessage = "Введите корректный код активации",
                 )
             }
+            val devHash = getDeviceHash(context)
+            val wvHash = getWidevineHash()
+            val authHeaders = buildSignedHeaders("activate", cleanCode, devHash, wvHash)
+                ?: return@withContext readUiState(context).copy(
+                    errorMessage = "Ошибка подписи клиента. Обновите приложение до официальной сборки.",
+                )
+
             val payload = JSONObject().apply {
                 put("code", cleanCode)
-                put("device_hash", getDeviceHash(context))
-                val wv = getWidevineHash()
-                if (wv.isNotBlank()) put("widevine_hash", wv)
+                put("device_hash", devHash)
+                if (wvHash.isNotBlank()) put("widevine_hash", wvHash)
             }
-            val resp = postJson("$API_BASE/activate", payload)
+            val resp = postJson("$API_BASE/activate", payload, authHeaders)
             if (resp == null) {
                 return@withContext readUiState(context).copy(
                     errorMessage = "Нет связи с сервером активации. Проверьте интернет и повторите.",
@@ -404,10 +421,10 @@ object WhitelistManager {
                 }
                 return@withContext readUiState(context).copy(errorMessage = msg)
             }
-            val transportObj = json.optJSONObject("transport")
+            val sealedTransport = json.optString("sealed_transport", "")
             val token = json.optString("session_token", "")
             val expiresAt = json.optLong("expires_at", 0L)
-            if (transportObj == null || token.isBlank() || expiresAt <= 0L) {
+            if (sealedTransport.isBlank() || token.isBlank() || expiresAt <= 0L) {
                 return@withContext readUiState(context).copy(
                     errorMessage = "Сервер вернул неполный ответ активации.",
                 )
@@ -418,20 +435,16 @@ object WhitelistManager {
                 planCode = json.optString("plan_code", ""),
                 planName = json.optString("plan_name", ""),
                 isTrial = json.optBoolean("is_trial", false),
-                transportJson = transportObj.toString(),
+                sealedTransport = sealedTransport,
             )
-            // Default to AUTO_MOBILE on fresh activation so Wi-Fi stays on free CF WS
-            val nextMode = readSavedMode(context).let {
-                if (it == WhitelistMode.OFF) WhitelistMode.AUTO_MOBILE else it
-            }
-            saveVault(context, record, mode = nextMode)
+            saveVault(context, record, enabled = true)
             applyToNative(context)
             notifyChanged()
             readUiState(context).copy(
                 statusMessage = if (record.isTrial) {
-                    "Пробный доступ на 1 день активирован"
+                    "Пробный доступ на 1 день активирован (работает на моб. сети)"
                 } else {
-                    "Подписка активирована"
+                    "Подписка активирована (работает на моб. сети)"
                 },
             )
         }
@@ -443,13 +456,24 @@ object WhitelistManager {
                 applyToNative(context)
                 return@withContext readUiState(context)
             }
+            val devHash = getDeviceHash(context)
+            val wvHash = getWidevineHash()
+            val authHeaders = buildSignedHeaders("status", existing.sessionToken, devHash, wvHash)
+            if (authHeaders == null) {
+                applyToNative(context)
+                val cached = readUiState(context)
+                return@withContext if (silent) {
+                    cached
+                } else {
+                    cached.copy(errorMessage = "Ошибка подписи клиента. Обновите приложение.")
+                }
+            }
             val payload = JSONObject().apply {
                 put("session_token", existing.sessionToken)
-                put("device_hash", getDeviceHash(context))
-                val wv = getWidevineHash()
-                if (wv.isNotBlank()) put("widevine_hash", wv)
+                put("device_hash", devHash)
+                if (wvHash.isNotBlank()) put("widevine_hash", wvHash)
             }
-            val resp = postJson("$API_BASE/status", payload)
+            val resp = postJson("$API_BASE/status", payload, authHeaders)
             if (resp == null) {
                 applyToNative(context)
                 val cached = readUiState(context)
@@ -471,14 +495,16 @@ object WhitelistManager {
             }
             if (httpCode != 200) {
                 applyToNative(context)
-                return@withContext readUiState(context)
+                val msg = if (!silent) json.optString("message", "").ifBlank { null } else null
+                return@withContext readUiState(context).copy(errorMessage = msg)
             }
             val active = json.optBoolean("active", false)
             if (!active) {
                 val expiredRec = existing.copy(
                     expiresAt = json.optLong("expires_at", 1L).coerceAtMost(System.currentTimeMillis() / 1000L),
+                    sealedTransport = "",
                 )
-                saveVault(context, expiredRec, mode = WhitelistMode.OFF)
+                saveVault(context, expiredRec, enabled = false)
                 applyToNative(context)
                 TgDirectVpnService.stop(context)
                 notifyChanged()
@@ -486,15 +512,15 @@ object WhitelistManager {
                     errorMessage = if (silent) null else "Срок действия подписки истёк",
                 )
             }
-            val transportObj = json.optJSONObject("transport")
+            val freshSealed = json.optString("sealed_transport", "").ifBlank { existing.sealedTransport }
             val updated = existing.copy(
                 expiresAt = json.optLong("expires_at", existing.expiresAt),
                 planCode = json.optString("plan_code", existing.planCode),
                 planName = json.optString("plan_name", existing.planName),
                 isTrial = json.optBoolean("is_trial", existing.isTrial),
-                transportJson = transportObj?.toString() ?: existing.transportJson,
+                sealedTransport = freshSealed,
             )
-            saveVault(context, updated, mode = null)
+            saveVault(context, updated, enabled = null)
             applyToNative(context)
             notifyChanged()
             readUiState(context).copy(
@@ -502,7 +528,11 @@ object WhitelistManager {
             )
         }
 
-    private fun postJson(urlStr: String, body: JSONObject): Pair<Int, JSONObject>? {
+    private fun postJson(
+        urlStr: String,
+        body: JSONObject,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): Pair<Int, JSONObject>? {
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
@@ -513,6 +543,9 @@ object WhitelistManager {
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("User-Agent", "TGWS-Android")
+                for ((k, v) in extraHeaders) {
+                    setRequestProperty(k, v)
+                }
             }
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
                 writer.write(body.toString())

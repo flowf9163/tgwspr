@@ -533,6 +533,9 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
             if (updated.errorMessage == null && updated.hasSubscription) {
                 _showWhitelistCodeDialog.value = false
                 lastWhitelistRefreshMs = System.currentTimeMillis()
+                if (TgDirectVpnService.isRunning) {
+                    TgDirectVpnService.refresh(app)
+                }
                 if (running.value) {
                     restartIfRunning()
                 }
@@ -540,17 +543,13 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setWhitelistMode(mode: WhitelistMode) {
+    fun setWhitelistEnabled(enabled: Boolean) {
         val app = getApplication<Application>()
-        val updated = WhitelistManager.setMode(app, mode)
-        val msg = when (mode) {
-            WhitelistMode.AUTO_MOBILE -> if (updated.tunnelActiveNow) {
-                "Авто-режим: мобильная сеть (обход включён)"
-            } else {
-                "Авто-режим: Wi-Fi (включится на мобильной сети)"
-            }
-            WhitelistMode.ALWAYS -> "Обход белых списков включён всегда"
-            WhitelistMode.OFF -> "Обход белых списков выключен"
+        val updated = WhitelistManager.setEnabled(app, enabled)
+        val msg = when {
+            !updated.enabled -> "Обход белых списков выключен"
+            updated.tunnelActiveNow -> "Обход белых списков активен (мобильная сеть)"
+            else -> "Обход включён: активируется на мобильной сети (на Wi-Fi пауза)"
         }
         _whitelistState.value = updated.copy(statusMessage = msg, errorMessage = null)
         if (TgDirectVpnService.isRunning) {
@@ -568,13 +567,19 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
             _whitelistState.value = st.copy(errorMessage = "Активируйте подписку для прямого обхода")
             return
         }
-        if (st.mode == WhitelistMode.OFF) {
-            WhitelistManager.setMode(app, WhitelistMode.AUTO_MOBILE)
+        if (!st.enabled) {
+            WhitelistManager.setEnabled(app, true)
         }
         TgDirectVpnService.start(app, config.value.port)
-        _whitelistState.value = WhitelistManager.readUiState(app).copy(
+        val fresh = WhitelistManager.readUiState(app)
+        val msg = if (fresh.onMobileNetwork) {
+            "Прямой обход Telegram включён (мобильная сеть)"
+        } else {
+            "Прямой обход Telegram включён (XHTTP активируется на моб. сети)"
+        }
+        _whitelistState.value = fresh.copy(
             directVpnRunning = true,
-            statusMessage = "Прямой обход Telegram включён",
+            statusMessage = msg,
             errorMessage = null,
         )
     }
@@ -597,10 +602,20 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshWhitelistStatus(silent: Boolean = false) {
+        val app = getApplication<Application>()
+        // Always re-evaluate Wi-Fi vs Mobile state immediately on foreground/resume
+        // so the UI badge and native XHTTP slot stay accurate even between server polls.
+        WhitelistManager.applyToNative(app)
+        val cur = _whitelistState.value
+        val freshLocal = WhitelistManager.readUiState(app)
+        _whitelistState.value = freshLocal.copy(
+            isBusy = cur.isBusy,
+            statusMessage = cur.statusMessage,
+            errorMessage = cur.errorMessage,
+        )
         val now = System.currentTimeMillis()
         if (silent && now - lastWhitelistRefreshMs < 5 * 60_000L) return
         if (_whitelistState.value.isBusy) return
-        val app = getApplication<Application>()
         if (!silent) {
             _whitelistState.value = _whitelistState.value.copy(isBusy = true, errorMessage = null, statusMessage = null)
         }
@@ -609,8 +624,13 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
             val updated = WhitelistManager.refreshStatus(app, silent = silent)
             lastWhitelistRefreshMs = System.currentTimeMillis()
             _whitelistState.value = updated
-            if (wasActive != updated.isActiveAndEnabled && running.value) {
-                restartIfRunning()
+            if (wasActive != updated.isActiveAndEnabled) {
+                if (TgDirectVpnService.isRunning) {
+                    TgDirectVpnService.refresh(app)
+                }
+                if (running.value) {
+                    restartIfRunning()
+                }
             }
         }
     }

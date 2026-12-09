@@ -82,6 +82,13 @@ class TgDirectVpnService : VpnService() {
             .addDnsServer("77.88.8.8")
             .addDnsServer("1.1.1.1")
 
+        // Sink IPv6 traffic from Telegram inside the TUN so dual-stack mobile carriers
+        // cannot bypass/stall Telegram outside the IPv4 whitelist tunnel.
+        runCatching {
+            builder.addAddress("fd00:214::1", 126)
+            builder.addRoute("::", 0)
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             builder.setMetered(false)
         }
@@ -142,7 +149,7 @@ class TgDirectVpnService : VpnService() {
         WhitelistManager.notifyChanged()
         ProxyBridge.onLog(
             "[direct-tg] Прямой обход Telegram запущен ($addedCount прил., " +
-                if (tunnelNow) "XHTTP белые списки)" else "Wi-Fi — без расхода CDN)",
+                if (tunnelNow) "мобильная сеть · XHTTP)" else "Wi-Fi · XHTTP на паузе)",
         )
         TrafficHistoryManager.recordEvent(this, "start", "Прямой обход Telegram включён")
         registerNetworkMonitor()
@@ -229,9 +236,9 @@ class TgDirectVpnService : VpnService() {
 
     private fun buildStatusText(tunnelActive: Boolean): String =
         if (tunnelActive) {
-            "Прямой обход Telegram (белые списки XHTTP)"
+            "Прямой обход Telegram (мобильная сеть · XHTTP)"
         } else {
-            "Прямой обход Telegram (Wi-Fi · без расхода CDN)"
+            "Прямой обход Telegram (Wi-Fi · XHTTP на паузе)"
         }
 
     private fun ensureChannel() {

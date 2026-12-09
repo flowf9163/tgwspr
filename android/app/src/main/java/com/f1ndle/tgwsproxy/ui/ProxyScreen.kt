@@ -662,7 +662,7 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                                             fontSize = 11.sp,
                                         ),
                                     )
-                                    val addrText = if (config.lanSharing && lanIp != null) {
+                                    val addrText = if (config.lanSharing && lanIp != null && !whitelistState.isActiveAndEnabled) {
                                         "${lanIp}:${config.port}"
                                     } else {
                                         "127.0.0.1:${config.port}"
@@ -805,10 +805,10 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
 
                     Spacer(Modifier.height(16.dp))
 
-                    // Whitelist Bypass Subscription Card (Telegram-only + AquaVPN upsell)
+                    // Whitelist Bypass Subscription Card (Telegram-only mobile bypass + AquaVPN upsell)
                     WhitelistHomeCard(
                         state = whitelistState,
-                        onSelectMode = viewModel::setWhitelistMode,
+                        onToggleWhitelist = viewModel::setWhitelistEnabled,
                         onToggleDirectVpn = { enable ->
                             if (!enable) {
                                 viewModel.stopDirectTgVpn()

@@ -59,7 +59,19 @@ object NativeProxy {
     external fun nativeAutoTune(args: String): String?
 
     @JvmStatic
-    external fun nativeSetWhitelistConfig(enabled: Boolean, configJson: String): String?
+    external fun nativeSetWhitelistSealedConfig(
+        enabled: Boolean,
+        sealedB64: String,
+        deviceHash: String,
+    ): String?
+
+    @JvmStatic
+    external fun nativeSignSubRequest(
+        action: String,
+        subject: String,
+        deviceHash: String,
+        widevineHash: String,
+    ): String?
 
     @JvmStatic
     external fun nativeIsWhitelistActive(): Boolean

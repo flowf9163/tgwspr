@@ -29,6 +29,7 @@ use tg_ws_proxy_rs::server;
 use tg_ws_proxy_rs::stats::STATS;
 use tg_ws_proxy_rs::tun_bridge;
 use tg_ws_proxy_rs::vless_xhttp;
+use tg_ws_proxy_rs::whitelist_crypto;
 use tg_ws_proxy_rs::ws_client;
 
 static JVM: OnceLock<jni::JavaVM> = OnceLock::new();
@@ -357,11 +358,12 @@ pub extern "system" fn Java_com_f1ndle_tgwsproxy_NativeProxy_nativeProbeSnis<'ca
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_f1ndle_tgwsproxy_NativeProxy_nativeSetWhitelistConfig<'caller>(
+pub extern "system" fn Java_com_f1ndle_tgwsproxy_NativeProxy_nativeSetWhitelistSealedConfig<'caller>(
     mut unowned_env: EnvUnowned<'caller>,
     class: JClass<'caller>,
     enabled: jboolean,
-    config_json: JString<'caller>,
+    sealed_b64: JString<'caller>,
+    device_hash: JString<'caller>,
 ) -> jstring {
     unowned_env
         .with_env(|env| -> jni::errors::Result<jstring> {
@@ -370,16 +372,72 @@ pub extern "system" fn Java_com_f1ndle_tgwsproxy_NativeProxy_nativeSetWhitelistC
                 let _ = vless_xhttp::set_config(false, None);
                 return Ok(std::ptr::null_mut());
             }
-            let json_str: String = match config_json.try_to_string(env) {
+            let sealed_str: String = match sealed_b64.try_to_string(env) {
                 Ok(s) => s,
                 Err(e) => {
                     env.exception_clear();
-                    return throw_string(env, &format!("invalid config string: {e}"));
+                    return throw_string(env, &format!("invalid sealed string: {e}"));
                 }
             };
-            match vless_xhttp::set_config(true, Some(&json_str)) {
+            let dev_str: String = match device_hash.try_to_string(env) {
+                Ok(s) => s,
+                Err(e) => {
+                    env.exception_clear();
+                    return throw_string(env, &format!("invalid device hash string: {e}"));
+                }
+            };
+            match vless_xhttp::set_sealed_config(true, Some(&sealed_str), Some(&dev_str)) {
                 Ok(()) => Ok(std::ptr::null_mut()),
                 Err(e) => throw_string(env, &e),
+            }
+        })
+        .into_outcome()
+        .into_value()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_f1ndle_tgwsproxy_NativeProxy_nativeSignSubRequest<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    class: JClass<'caller>,
+    action: JString<'caller>,
+    subject: JString<'caller>,
+    device_hash: JString<'caller>,
+    widevine_hash: JString<'caller>,
+) -> jstring {
+    unowned_env
+        .with_env(|env| -> jni::errors::Result<jstring> {
+            cache_native_class(env, &class);
+            let act = match action.try_to_string(env) {
+                Ok(s) => s,
+                Err(_) => {
+                    env.exception_clear();
+                    return Ok(std::ptr::null_mut());
+                }
+            };
+            let subj = match subject.try_to_string(env) {
+                Ok(s) => s,
+                Err(_) => {
+                    env.exception_clear();
+                    return Ok(std::ptr::null_mut());
+                }
+            };
+            let dev = match device_hash.try_to_string(env) {
+                Ok(s) => s,
+                Err(_) => {
+                    env.exception_clear();
+                    return Ok(std::ptr::null_mut());
+                }
+            };
+            let wv = match widevine_hash.try_to_string(env) {
+                Ok(s) => s,
+                Err(_) => {
+                    env.exception_clear();
+                    return Ok(std::ptr::null_mut());
+                }
+            };
+            match whitelist_crypto::sign_sub_request(&act, &subj, &dev, &wv) {
+                Ok(token) => throw_string(env, &token),
+                Err(_) => Ok(std::ptr::null_mut()),
             }
         })
         .into_outcome()

@@ -186,7 +186,16 @@ pub async fn run_with_listen_and_reset(
     }
 
     // ── Bind the server socket ────────────────────────────────────────────
-    let bind_host = config.bind_host();
+    // Security guard: while Whitelist Bypass Mode is active, force loopback binding so
+    // the paid tunnel can never be exposed as an open LAN/hotspot SOCKS5 proxy.
+    let bind_host: String = if crate::vless_xhttp::is_enabled() {
+        if config.bind_host() != "127.0.0.1" && config.bind_host() != "::1" {
+            warn!("Whitelist mode active: forcing bind address to 127.0.0.1 (LAN sharing disabled)");
+        }
+        "127.0.0.1".to_string()
+    } else {
+        config.bind_host().to_string()
+    };
     let addr: SocketAddr = format!("{}:{}", bind_host, config.port)
         .parse()
         .map_err(|_| RunError::InvalidListenAddress(format!("{bind_host}:{}", config.port)))?;

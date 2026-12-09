@@ -15,4 +15,5 @@ pub mod splitter;
 pub mod stats;
 pub mod tun_bridge;
 pub mod vless_xhttp;
+pub mod whitelist_crypto;
 pub mod ws_client;

@@ -220,6 +220,29 @@ fn h2_tls_config() -> Arc<rustls::ClientConfig> {
         .clone()
 }
 
+/// Enable or disable the in-memory whitelist bypass tunnel using a server-sealed blob
+/// (unsealed strictly inside native Rust memory; never exposed in plaintext to Kotlin).
+pub fn set_sealed_config(
+    enabled: bool,
+    sealed_b64: Option<&str>,
+    device_hash: Option<&str>,
+) -> Result<(), String> {
+    if !enabled {
+        return set_config(false, None);
+    }
+    let sealed = sealed_b64.ok_or_else(|| "missing sealed transport".to_string())?;
+    let dev = device_hash.ok_or_else(|| "missing device hash".to_string())?;
+    let mut json = crate::whitelist_crypto::unseal_transport(dev, sealed)?;
+    let res = set_config(true, Some(&json));
+    // Overwrite temporary plaintext bytes in RAM immediately after parsing.
+    unsafe {
+        for b in json.as_bytes_mut() {
+            std::ptr::write_volatile(b, 0);
+        }
+    }
+    res
+}
+
 /// Enable or disable the in-memory whitelist bypass tunnel configuration.
 pub fn set_config(enabled: bool, json: Option<&str>) -> Result<(), String> {
     let next = if enabled {
@@ -563,6 +586,9 @@ async fn send_single_uplink(
         };
 
         if resp.status() != StatusCode::OK {
+            if resp.status() == StatusCode::FORBIDDEN || resp.status() == StatusCode::UNAUTHORIZED {
+                warn!("whitelist tunnel rejected (HTTP {}) — проверьте статус подписки", resp.status().as_u16());
+            }
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 format!("xhttp uplink rejected (HTTP {})", resp.status().as_u16()),
