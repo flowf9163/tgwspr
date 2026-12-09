@@ -173,6 +173,7 @@ jobs:
             TG_ANDROID_STORE_PASSWORD: ${{ secrets.TG_ANDROID_STORE_PASSWORD }}
             TG_ANDROID_KEY_ALIAS: ${{ secrets.TG_ANDROID_KEY_ALIAS }}
             TG_ANDROID_KEY_PASSWORD: ${{ secrets.TG_ANDROID_KEY_PASSWORD }}
+            TGWS_CLIENT_SEAL_KEY: ${{ secrets.TGWS_CLIENT_SEAL_KEY }}
         steps:
             - uses: actions/checkout@v6
 
