@@ -69,7 +69,7 @@ object BatteryOptimizationHelper {
                     vendorName = "Xiaomi / HyperOS (MIUI)",
                     steps = "1. Настройки → Приложения → TG WS Proxy → Контроль активности → «Нет ограничений».\n" +
                         "2. Включите «Автозапуск в фоне».\n" +
-                        "3. В списке недавних приложений зажмите карточку и повесьте замочек 🔒.",
+                        "3. В списке недавних приложений зажмите карточку и закрепите её (значок замка).",
                 )
 
             combined.contains("samsung") ->
@@ -83,7 +83,7 @@ object BatteryOptimizationHelper {
                 OemBatteryGuide(
                     vendorName = "OPPO / Realme / OnePlus",
                     steps = "1. Настройки → Приложения → TG WS Proxy → Расход заряда → разрешите работу в фоне и автозапуск.\n" +
-                        "2. Зафиксируйте приложение в меню многозадачности (🔒).",
+                        "2. Зафиксируйте приложение в меню многозадачности (значок замка).",
                 )
 
             combined.contains("huawei") || combined.contains("honor") ->

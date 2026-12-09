@@ -145,9 +145,6 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
     private val _showAutomationDialog = MutableStateFlow(false)
     val showAutomationDialog: StateFlow<Boolean> = _showAutomationDialog.asStateFlow()
 
-    private val _showDisguiseDialog = MutableStateFlow(false)
-    val showDisguiseDialog: StateFlow<Boolean> = _showDisguiseDialog.asStateFlow()
-
     private val _showUpdateChannelDialog = MutableStateFlow(false)
     val showUpdateChannelDialog: StateFlow<Boolean> = _showUpdateChannelDialog.asStateFlow()
 
@@ -852,10 +849,6 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
         _showAutomationDialog.value = show
     }
 
-    fun setShowDisguiseDialog(show: Boolean) {
-        _showDisguiseDialog.value = show
-    }
-
     fun setShowUpdateChannelDialog(show: Boolean) {
         _showUpdateChannelDialog.value = show
     }
@@ -951,14 +944,6 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateCompactMode(enabled: Boolean) = repository.updateCompactMode(enabled)
-    fun updateHideFromRecents(enabled: Boolean) = repository.updateHideFromRecents(enabled)
-
-    fun updateDisguiseMode(mode: String) {
-        val app = getApplication<Application>()
-        repository.updateDisguiseMode(mode)
-        AppDisguiseHelper.applyDisguise(app, mode)
-        ProxyBridge.reportMessage(app.getString(R.string.disguise_applied_hint))
-    }
 
     fun updateUpdateChannel(channel: String) {
         repository.updateUpdateChannel(channel)

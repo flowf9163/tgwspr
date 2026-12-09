@@ -5,7 +5,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -45,14 +44,6 @@ class MainActivity : ComponentActivity() {
             }
 
             val config by viewModel.config.collectAsStateWithLifecycle()
-
-            LaunchedEffect(config.hideFromRecents) {
-                if (config.hideFromRecents) {
-                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                } else {
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                }
-            }
 
             TgWsTheme(themeMode = config.themeMode) {
                 ProxyScreen(viewModel, updateViewModel)

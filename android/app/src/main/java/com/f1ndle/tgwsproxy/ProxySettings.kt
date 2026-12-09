@@ -49,8 +49,6 @@ data class ProxyConfigData(
     val preferIpv6: Boolean = false,
     val tlsFragEnabled: Boolean = false,
     val compactMode: Boolean = false,
-    val hideFromRecents: Boolean = false,
-    val disguiseMode: String = "default",
     val updateChannel: String = "stable",
     val activeProfileName: String = "",
 ) {
@@ -328,8 +326,6 @@ class ProxySettingsRepository(context: Context) {
             preferIpv6 = prefs.getBoolean(KEY_PREFER_IPV6, false),
             tlsFragEnabled = prefs.getBoolean(KEY_TLS_FRAG, false),
             compactMode = prefs.getBoolean(KEY_COMPACT_MODE, false),
-            hideFromRecents = prefs.getBoolean(KEY_HIDE_RECENTS, false),
-            disguiseMode = prefs.getString(KEY_DISGUISE_MODE, "default") ?: "default",
             updateChannel = prefs.getString(KEY_UPDATE_CHANNEL, "stable") ?: "stable",
             activeProfileName = prefs.getString(KEY_ACTIVE_PROFILE, "") ?: "",
         )
@@ -561,16 +557,6 @@ class ProxySettingsRepository(context: Context) {
         _config.value = _config.value.copy(compactMode = value)
     }
 
-    fun updateHideFromRecents(value: Boolean) {
-        prefs.edit { putBoolean(KEY_HIDE_RECENTS, value) }
-        _config.value = _config.value.copy(hideFromRecents = value)
-    }
-
-    fun updateDisguiseMode(value: String) {
-        prefs.edit { putString(KEY_DISGUISE_MODE, value) }
-        _config.value = _config.value.copy(disguiseMode = value)
-    }
-
     fun updateUpdateChannel(value: String) {
         val safe = if (value == "beta") "beta" else "stable"
         prefs.edit { putString(KEY_UPDATE_CHANNEL, safe) }
@@ -701,7 +687,6 @@ class ProxySettingsRepository(context: Context) {
             putBoolean(KEY_PREFER_IPV6, defaults.preferIpv6)
             putBoolean(KEY_TLS_FRAG, defaults.tlsFragEnabled)
             putBoolean(KEY_COMPACT_MODE, defaults.compactMode)
-            putBoolean(KEY_HIDE_RECENTS, defaults.hideFromRecents)
             putString(KEY_ACTIVE_PROFILE, "")
         }
         _config.value = defaults
@@ -745,8 +730,6 @@ class ProxySettingsRepository(context: Context) {
         const val KEY_PREFER_IPV6 = "prefer_ipv6"
         const val KEY_TLS_FRAG = "tls_frag_enabled"
         const val KEY_COMPACT_MODE = "compact_mode"
-        const val KEY_HIDE_RECENTS = "hide_from_recents"
-        const val KEY_DISGUISE_MODE = "disguise_mode"
         const val KEY_UPDATE_CHANNEL = "update_channel"
         const val KEY_ACTIVE_PROFILE = "active_profile_name"
 

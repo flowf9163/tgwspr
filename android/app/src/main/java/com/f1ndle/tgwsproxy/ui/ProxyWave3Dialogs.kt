@@ -50,7 +50,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.f1ndle.tgwsproxy.AppDisguiseHelper
 import com.f1ndle.tgwsproxy.CfIpScanResult
 import com.f1ndle.tgwsproxy.DailyTrafficEntry
 import com.f1ndle.tgwsproxy.NetworkUtils
@@ -80,7 +79,12 @@ internal fun ServerNoticeBanner(
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(text = "📢", fontSize = 18.sp)
+            Icon(
+                painter = painterResource(R.drawable.ic_notice),
+                contentDescription = null,
+                tint = colors.accent,
+                modifier = Modifier.size(18.dp),
+            )
             Spacer(Modifier.width(10.dp))
             Text(
                 text = notice.text,
@@ -564,17 +568,20 @@ internal fun TrafficHistoryDialog(
                                         .padding(horizontal = 10.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.Top,
                                 ) {
-                                    val emoji = when (ev.category) {
-                                        "start" -> "🟢"
-                                        "stop" -> "🔴"
-                                        "net" -> "🔄"
-                                        "watchdog" -> "🛡️"
-                                        "profile" -> "⚡"
-                                        "auto" -> "🤖"
-                                        else -> "•"
+                                    val dotColor = when (ev.category) {
+                                        "start" -> colors.statusGreen
+                                        "stop" -> colors.statusRed
+                                        "watchdog" -> colors.statusRed
+                                        else -> colors.accent
                                     }
-                                    Text(text = emoji, fontSize = 12.sp)
-                                    Spacer(Modifier.width(8.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(top = 5.dp)
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(dotColor),
+                                    )
+                                    Spacer(Modifier.width(10.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = ev.message,
@@ -717,78 +724,6 @@ internal fun AutomationDialog(
         confirmButton = {
             TextButton(onClick = onDismiss) {
                 Text(stringResource(R.string.update_ok), color = colors.accent)
-            }
-        },
-    )
-}
-
-@Composable
-internal fun DisguiseDialog(
-    currentMode: String,
-    onSelect: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val colors = LocalAppColors.current
-    val options = listOf(
-        AppDisguiseHelper.MODE_DEFAULT to stringResource(R.string.disguise_mode_default),
-        AppDisguiseHelper.MODE_CALCULATOR to stringResource(R.string.disguise_calc_name),
-        AppDisguiseHelper.MODE_NOTES to stringResource(R.string.disguise_notes_name),
-    )
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = colors.surface,
-        title = {
-            Text(
-                text = stringResource(R.string.disguise_dialog_title),
-                color = colors.textPrimary,
-                fontWeight = FontWeight.Bold,
-            )
-        },
-        text = {
-            Column {
-                Text(
-                    text = stringResource(R.string.disguise_dialog_hint),
-                    color = colors.textSecondary,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Spacer(Modifier.height(10.dp))
-                options.forEach { (mode, label) ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                onSelect(mode)
-                                onDismiss()
-                            }
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(
-                            selected = currentMode == mode,
-                            onClick = {
-                                onSelect(mode)
-                                onDismiss()
-                            },
-                            colors = RadioButtonDefaults.colors(
-                                selectedColor = colors.accent,
-                                unselectedColor = colors.textSecondary,
-                            ),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = label,
-                            color = colors.textPrimary,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel), color = colors.textSecondary)
             }
         },
     )

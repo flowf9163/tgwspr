@@ -79,7 +79,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.f1ndle.tgwsproxy.AppDisguiseHelper
 import com.f1ndle.tgwsproxy.ProxyViewModel
 import com.f1ndle.tgwsproxy.R
 import com.f1ndle.tgwsproxy.UpdateUiState
@@ -272,7 +271,6 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
     val showProfilesDialog by viewModel.showProfilesDialog.collectAsStateWithLifecycle()
     val showHistoryDialog by viewModel.showHistoryDialog.collectAsStateWithLifecycle()
     val showAutomationDialog by viewModel.showAutomationDialog.collectAsStateWithLifecycle()
-    val showDisguiseDialog by viewModel.showDisguiseDialog.collectAsStateWithLifecycle()
     val showUpdateChannelDialog by viewModel.showUpdateChannelDialog.collectAsStateWithLifecycle()
     val showCfScannerDialog by viewModel.showCfScannerDialog.collectAsStateWithLifecycle()
     val isScanningCfIps by viewModel.isScanningCfIps.collectAsStateWithLifecycle()
@@ -694,25 +692,25 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         QuickToolPill(
-                            emoji = "🩺",
+                            iconRes = R.drawable.ic_tool_diag,
                             label = stringResource(R.string.quick_tools_diagnostics),
                             onClick = viewModel::openDiagnosticsAndRun,
                             modifier = Modifier.weight(1f),
                         )
                         QuickToolPill(
-                            emoji = "⚡",
+                            iconRes = R.drawable.ic_tool_scanner,
                             label = stringResource(R.string.quick_tools_scanner),
                             onClick = viewModel::openCfScannerAndRun,
                             modifier = Modifier.weight(1f),
                         )
                         QuickToolPill(
-                            emoji = "📊",
+                            iconRes = R.drawable.ic_tool_history,
                             label = stringResource(R.string.quick_tools_history),
                             onClick = { viewModel.setShowHistoryDialog(true) },
                             modifier = Modifier.weight(1f),
                         )
                         QuickToolPill(
-                            emoji = "📜",
+                            iconRes = R.drawable.ic_tool_logs,
                             label = stringResource(R.string.quick_tools_logs),
                             onClick = { viewModel.setShowLogsSheet(true) },
                             modifier = Modifier.weight(1f),
@@ -1276,24 +1274,6 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                                     checked = config.compactMode,
                                     onCheckedChange = viewModel::updateCompactMode,
                                 )
-
-                                SettingSwitchItem(
-                                    title = stringResource(R.string.setting_hide_recents_title),
-                                    subtitle = stringResource(R.string.setting_hide_recents_desc),
-                                    checked = config.hideFromRecents,
-                                    onCheckedChange = viewModel::updateHideFromRecents,
-                                )
-
-                                val disguiseSubtitle = when (config.disguiseMode) {
-                                    AppDisguiseHelper.MODE_CALCULATOR -> stringResource(R.string.disguise_calc_name)
-                                    AppDisguiseHelper.MODE_NOTES -> stringResource(R.string.disguise_notes_name)
-                                    else -> stringResource(R.string.disguise_mode_default)
-                                }
-                                SettingClickableItem(
-                                    title = stringResource(R.string.setting_disguise_title),
-                                    subtitle = disguiseSubtitle,
-                                    onClick = { viewModel.setShowDisguiseDialog(true) },
-                                )
                             }
                         }
                     }
@@ -1524,7 +1504,13 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text(text = "🎵", fontSize = 20.sp)
+                        Box(
+                            modifier = Modifier
+                                .width(3.dp)
+                                .height(24.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(colors.accent),
+                        )
                         Text(
                             text = floatingQuote ?: "",
                             style = MaterialTheme.typography.bodyMedium.copy(
@@ -2574,14 +2560,6 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
         )
     }
 
-    if (showDisguiseDialog) {
-        DisguiseDialog(
-            currentMode = config.disguiseMode,
-            onSelect = viewModel::updateDisguiseMode,
-            onDismiss = { viewModel.setShowDisguiseDialog(false) },
-        )
-    }
-
     if (showUpdateChannelDialog) {
         UpdateChannelDialog(
             currentChannel = config.updateChannel,
@@ -2693,7 +2671,7 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
 
 @Composable
 private fun QuickToolPill(
-    emoji: String,
+    iconRes: Int,
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -2710,8 +2688,13 @@ private fun QuickToolPill(
                 .padding(horizontal = 6.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(text = emoji, fontSize = 16.sp)
-            Spacer(Modifier.height(4.dp))
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                tint = colors.accent,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.height(5.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall.copy(
@@ -2832,8 +2815,6 @@ private fun WelcomeBanner(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(text = "👋", fontSize = 20.sp)
-                    Spacer(Modifier.width(8.dp))
                     Text(
                         text = stringResource(R.string.welcome_banner_title),
                         style = MaterialTheme.typography.titleMedium.copy(
@@ -2944,8 +2925,6 @@ private fun NewsCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(text = "✍️", fontSize = 16.sp)
-                    Spacer(Modifier.width(6.dp))
                     Text(
                         text = post?.author?.takeIf { it.isNotBlank() } ?: "F1NDLE",
                         style = MaterialTheme.typography.titleSmall.copy(

@@ -30,6 +30,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -53,6 +54,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -422,7 +424,7 @@ internal fun PresetsSection(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             PresetChipCard(
-                emoji = "📱",
+                iconRes = R.drawable.ic_preset_mobile,
                 title = stringResource(R.string.preset_mobile_title),
                 desc = stringResource(R.string.preset_mobile_desc),
                 selected = activePreset == ProxyPreset.MOBILE,
@@ -430,7 +432,7 @@ internal fun PresetsSection(
                 modifier = Modifier.weight(1f),
             )
             PresetChipCard(
-                emoji = "🏠",
+                iconRes = R.drawable.ic_preset_wifi,
                 title = stringResource(R.string.preset_wifi_title),
                 desc = stringResource(R.string.preset_wifi_desc),
                 selected = activePreset == ProxyPreset.WIFI,
@@ -438,7 +440,7 @@ internal fun PresetsSection(
                 modifier = Modifier.weight(1f),
             )
             PresetChipCard(
-                emoji = "🛡️",
+                iconRes = R.drawable.ic_preset_shield,
                 title = stringResource(R.string.preset_dpi_title),
                 desc = stringResource(R.string.preset_dpi_desc),
                 selected = activePreset == ProxyPreset.HARD_DPI,
@@ -451,7 +453,7 @@ internal fun PresetsSection(
 
 @Composable
 private fun PresetChipCard(
-    emoji: String,
+    iconRes: Int,
     title: String,
     desc: String,
     selected: Boolean,
@@ -472,7 +474,12 @@ private fun PresetChipCard(
                 .fillMaxWidth()
                 .padding(horizontal = 10.dp, vertical = 12.dp),
         ) {
-            Text(text = emoji, fontSize = 18.sp)
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                tint = if (selected) colors.accent else colors.textSecondary,
+                modifier = Modifier.size(18.dp),
+            )
             Spacer(Modifier.height(6.dp))
             Text(
                 text = title,

@@ -153,7 +153,7 @@
     <string name="setting_keepalive_tip">Совет: для 100% защиты при смахивании из недавних задач повесьте «замочек» на приложение в меню многозадачности (MIUI, HyperOS, OneUI, ColorOS).</string>
 
     <!-- Плашка первого запуска -->
-    <string name="welcome_banner_title">Привет! 👋</string>
+    <string name="welcome_banner_title">Привет!</string>
     <string name="welcome_banner_text">Привет! Рекомендуем присоединиться к нашему сообществу (Telegram канал) для поддержки автора</string>
     <string name="welcome_banner_action">Присоединиться к каналу</string>
     <string name="welcome_banner_dismiss">Понятно</string>
@@ -388,20 +388,11 @@
     <string name="history_empty_events">Журнал событий пока пуст</string>
     <string name="history_cleared">История трафика и событий очищена</string>
 
-    <!-- Внешний вид, AMOLED, приватность, маскировка -->
-    <string name="section_appearance">ВНЕШНИЙ ВИД И ПРИВАТНОСТЬ</string>
+    <!-- Внешний вид, AMOLED -->
+    <string name="section_appearance">ВНЕШНИЙ ВИД</string>
     <string name="theme_amoled">AMOLED Чёрная</string>
     <string name="setting_compact_mode_title">Компактный главный экран</string>
     <string name="setting_compact_mode_desc">Уменьшить отступы и кнопку подключения на главной</string>
-    <string name="setting_hide_recents_title">Скрыть из недавних (FLAG_SECURE)</string>
-    <string name="setting_hide_recents_desc">Скрывает превью приложения в списке недавних и запрещает скриншоты</string>
-    <string name="setting_disguise_title">Маскировка иконки и имени</string>
-    <string name="disguise_mode_default">Обычная (TG WS Proxy)</string>
-    <string name="disguise_calc_name">Калькулятор</string>
-    <string name="disguise_notes_name">Заметки</string>
-    <string name="disguise_dialog_title">Маскировка приложения</string>
-    <string name="disguise_dialog_hint">Сменит иконку и название на рабочем столе (лаунчер обновится через 1–2 секунды):</string>
-    <string name="disguise_applied_hint">Иконка приложения обновлена (лаунчер может обновиться через пару секунд)</string>
 
     <!-- Автоматизация (Tasker / MacroDroid / Bixby) и Ярлыки -->
     <string name="setting_automation_title">Автоматизация (Tasker / MacroDroid)</string>
