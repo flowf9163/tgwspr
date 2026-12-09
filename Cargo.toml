@@ -108,6 +108,14 @@ tokio-rustls = { version = "0.26", default-features = false, features = [
     "logging",
 ] }
 
+# Native HTTP/2 + VLESS XHTTP transport for whitelist bypass mode
+h2 = "0.4"
+http = "1"
+bytes = "1"
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
 [dev-dependencies]
 rcgen = "0.12"
 

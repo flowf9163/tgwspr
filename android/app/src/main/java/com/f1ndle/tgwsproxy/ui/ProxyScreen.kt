@@ -311,6 +311,8 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
     val isRunningAutoTune by viewModel.isRunningAutoTune.collectAsStateWithLifecycle()
     val autoTuneReport by viewModel.autoTuneReport.collectAsStateWithLifecycle()
     val isProbingRtt by viewModel.isProbingRtt.collectAsStateWithLifecycle()
+    val whitelistState by viewModel.whitelistState.collectAsStateWithLifecycle()
+    val showWhitelistCodeDialog by viewModel.showWhitelistCodeDialog.collectAsStateWithLifecycle()
 
     var settingsSearchQuery by remember { mutableStateOf("") }
 
@@ -663,30 +665,47 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                                     )
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
-                                    val flagsLabel = buildList {
-                                        add("Cloudflare")
-                                        if (config.cfIp.isNotBlank()) add("CleanIP")
-                                        if (config.dohMode.isNotBlank() && config.dohMode != "off") add("DoH")
-                                        if (config.tlsFragEnabled) add("Frag")
-                                    }.joinToString(" · ")
-                                    Text(
-                                        text = flagsLabel,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            color = colors.textMuted,
-                                            fontSize = 10.sp,
-                                        ),
-                                    )
-                                    val cfDisplay = when {
-                                        config.workerDomain.isNotBlank() -> config.workerDomain
-                                        config.customDomain.isNotBlank() -> config.customDomain
-                                        else -> "f1ndle.biz"
+                                    if (whitelistState.isActiveAndEnabled) {
+                                        Text(
+                                            text = "Белые списки · XHTTP",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                color = colors.statusGreen,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 10.sp,
+                                            ),
+                                        )
+                                        Text(
+                                            text = "Защищённый канал TG",
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                color = colors.textPrimary,
+                                            ),
+                                        )
+                                    } else {
+                                        val flagsLabel = buildList {
+                                            add("Cloudflare")
+                                            if (config.cfIp.isNotBlank()) add("CleanIP")
+                                            if (config.dohMode.isNotBlank() && config.dohMode != "off") add("DoH")
+                                            if (config.tlsFragEnabled) add("Frag")
+                                        }.joinToString(" · ")
+                                        Text(
+                                            text = flagsLabel,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                color = colors.textMuted,
+                                                fontSize = 10.sp,
+                                            ),
+                                        )
+                                        val cfDisplay = when {
+                                            config.workerDomain.isNotBlank() -> config.workerDomain
+                                            config.customDomain.isNotBlank() -> config.customDomain
+                                            else -> "f1ndle.biz"
+                                        }
+                                        Text(
+                                            text = cfDisplay,
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                color = colors.textPrimary,
+                                            ),
+                                        )
                                     }
-                                    Text(
-                                        text = cfDisplay,
-                                        style = MaterialTheme.typography.bodySmall.copy(
-                                            color = colors.textPrimary,
-                                        ),
-                                    )
                                 }
                             }
 
@@ -774,6 +793,18 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                     }
 
                     Spacer(Modifier.height(16.dp))
+
+                    // Whitelist Bypass Subscription Card (Telegram-only + AquaVPN upsell)
+                    WhitelistHomeCard(
+                        state = whitelistState,
+                        onToggleEnabled = viewModel::toggleWhitelistMode,
+                        onOpenBot = viewModel::openWhitelistBot,
+                        onOpenCodeDialog = { viewModel.setShowWhitelistCodeDialog(true) },
+                        onRefreshStatus = { viewModel.refreshWhitelistStatus(silent = false) },
+                        onOpenAquaVpn = viewModel::openAquaVpnBot,
+                    )
+
+                    Spacer(Modifier.height(14.dp))
 
                     // Quick Tools Row (Diagnostics / CF Scanner / History / Logs)
                     Row(
@@ -2859,6 +2890,16 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
             onRetry = viewModel::runSniProbe,
             onSelectSni = viewModel::selectProbedSni,
             onDismiss = { viewModel.setShowSniCheckDialog(false) },
+        )
+    }
+
+    if (showWhitelistCodeDialog) {
+        WhitelistCodeDialog(
+            isBusy = whitelistState.isBusy,
+            errorMessage = whitelistState.errorMessage,
+            onActivate = viewModel::activateWhitelistCode,
+            onOpenBot = viewModel::openWhitelistBot,
+            onDismiss = { viewModel.setShowWhitelistCodeDialog(false) },
         )
     }
 

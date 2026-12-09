@@ -86,6 +86,7 @@ class MainActivity : ComponentActivity() {
         viewModel.refreshLanIp()
         viewModel.refreshBatteryStatus()
         viewModel.refreshHistory()
+        viewModel.refreshWhitelistStatus(silent = true)
     }
 
     companion object {

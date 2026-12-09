@@ -203,6 +203,14 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
     private val _showPortConflictDialog = MutableStateFlow(false)
     val showPortConflictDialog: StateFlow<Boolean> = _showPortConflictDialog.asStateFlow()
 
+    private val _whitelistState = MutableStateFlow(WhitelistUiState())
+    val whitelistState: StateFlow<WhitelistUiState> = _whitelistState.asStateFlow()
+
+    private val _showWhitelistCodeDialog = MutableStateFlow(false)
+    val showWhitelistCodeDialog: StateFlow<Boolean> = _showWhitelistCodeDialog.asStateFlow()
+
+    private var lastWhitelistRefreshMs: Long = 0L
+
     private val _conflictingPort = MutableStateFlow(1443)
     val conflictingPort: StateFlow<Int> = _conflictingPort.asStateFlow()
 
@@ -238,6 +246,9 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             noticeManager.syncRemoteCfIps()
         }
+        _whitelistState.value = WhitelistManager.readUiState(application)
+        WhitelistManager.applyToNative(application)
+        refreshWhitelistStatus(silent = true)
         viewModelScope.launch {
             ProxyBridge.logs.collect { line ->
                 _logs.add(LogLine(nextLogId++, line))
@@ -465,8 +476,82 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun handleDeepLink(rawUri: String) {
+        if (rawUri.startsWith("tgws://sub", ignoreCase = true)) {
+            val code = runCatching { rawUri.toUri().getQueryParameter("code") }.getOrNull()
+            if (!code.isNullOrBlank()) {
+                activateWhitelistCode(code)
+            }
+            return
+        }
         val parsed = ConfigShareHelper.parseImport(rawUri) ?: return
         _pendingImportConfig.value = parsed
+    }
+
+    fun setShowWhitelistCodeDialog(show: Boolean) {
+        if (show) {
+            _whitelistState.value = _whitelistState.value.copy(errorMessage = null, statusMessage = null)
+        }
+        _showWhitelistCodeDialog.value = show
+    }
+
+    fun openWhitelistBot() {
+        openLinkUrl(WhitelistManager.SALES_BOT_URL)
+    }
+
+    fun openAquaVpnBot() {
+        openLinkUrl(WhitelistManager.AQUAVPN_BOT_URL)
+    }
+
+    fun activateWhitelistCode(code: String) {
+        if (_whitelistState.value.isBusy) return
+        val app = getApplication<Application>()
+        _whitelistState.value = _whitelistState.value.copy(isBusy = true, errorMessage = null, statusMessage = null)
+        viewModelScope.launch {
+            val updated = WhitelistManager.activateCode(app, code)
+            _whitelistState.value = updated
+            if (updated.errorMessage == null && updated.hasSubscription) {
+                _showWhitelistCodeDialog.value = false
+                lastWhitelistRefreshMs = System.currentTimeMillis()
+                if (running.value) {
+                    restartIfRunning()
+                }
+            }
+        }
+    }
+
+    fun toggleWhitelistMode(enabled: Boolean) {
+        val app = getApplication<Application>()
+        val updated = WhitelistManager.setEnabled(app, enabled)
+        _whitelistState.value = updated.copy(
+            statusMessage = if (updated.isActiveAndEnabled) {
+                "Режим обхода белых списков включён"
+            } else {
+                "Обычный режим Cloudflare"
+            },
+            errorMessage = null,
+        )
+        if (running.value) {
+            restartIfRunning()
+        }
+    }
+
+    fun refreshWhitelistStatus(silent: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (silent && now - lastWhitelistRefreshMs < 5 * 60_000L) return
+        if (_whitelistState.value.isBusy) return
+        val app = getApplication<Application>()
+        if (!silent) {
+            _whitelistState.value = _whitelistState.value.copy(isBusy = true, errorMessage = null, statusMessage = null)
+        }
+        viewModelScope.launch {
+            val wasActive = _whitelistState.value.isActiveAndEnabled
+            val updated = WhitelistManager.refreshStatus(app, silent = silent)
+            lastWhitelistRefreshMs = System.currentTimeMillis()
+            _whitelistState.value = updated
+            if (wasActive != updated.isActiveAndEnabled && running.value) {
+                restartIfRunning()
+            }
+        }
     }
 
     fun tryImportManualConfig(raw: String): Boolean {

@@ -344,6 +344,10 @@ pub async fn run_with_listen_and_reset(
         info!("  IPv6 priority:  enabled (AAAA first, IPv4 fallback)");
     }
 
+    if crate::vless_xhttp::is_enabled() {
+        info!("  Whitelist mode: enabled (protected XHTTP tunnel)");
+    }
+
     if config.tls_frag {
         info!("  TLS fragment:   enabled (48-76B randomized ClientHello records)");
     }
@@ -421,9 +425,11 @@ pub async fn run_with_listen_and_reset(
         let pool_clone = pool.clone();
         let config_clone = Arc::clone(&config);
         tokio::spawn(async move {
-            pool_clone.warmup(&config_clone).await;
-            if config_clone.preconnect {
-                pool_clone.warmup_cf(&config_clone).await;
+            if !crate::vless_xhttp::is_enabled() {
+                pool_clone.warmup(&config_clone).await;
+                if config_clone.preconnect {
+                    pool_clone.warmup_cf(&config_clone).await;
+                }
             }
         });
     }
@@ -458,17 +464,24 @@ pub async fn run_with_listen_and_reset(
                             runtime_clone.deactivate_fronting();
                             runtime_clone.outbound().clear_dns_cache();
                             pool_clone.clear_all().await;
-                            if runtime_clone.cf_ips().len() > 1
-                                && let Some(next_ip) = runtime_clone.rotate_cf_ip()
-                            {
-                                warn!("[watchdog] rotated Clean CF IP → {}", next_ip);
-                            }
-                            warn!(
-                                "[watchdog] {} consecutive WS failures — auto-healed pool, cooldowns & DNS cache",
-                                fails
-                            );
-                            if config_clone.preconnect {
-                                pool_clone.warmup_cf(&config_clone).await;
+                            if crate::vless_xhttp::is_enabled() {
+                                warn!(
+                                    "[watchdog] {} consecutive tunnel failures — refreshed XHTTP transport pool",
+                                    fails
+                                );
+                            } else {
+                                if runtime_clone.cf_ips().len() > 1
+                                    && let Some(next_ip) = runtime_clone.rotate_cf_ip()
+                                {
+                                    warn!("[watchdog] rotated Clean CF IP → {}", next_ip);
+                                }
+                                warn!(
+                                    "[watchdog] {} consecutive WS failures — auto-healed pool, cooldowns & DNS cache",
+                                    fails
+                                );
+                                if config_clone.preconnect {
+                                    pool_clone.warmup_cf(&config_clone).await;
+                                }
                             }
                         }
                     }
@@ -491,9 +504,11 @@ pub async fn run_with_listen_and_reset(
                         runtime_clone.outbound().clear_dns_cache();
                         pool_clone.clear_all().await;
                         info!("network reset: cleared cooldowns, DoH cache, and connection pool");
-                        pool_clone.warmup(&config_clone).await;
-                        if config_clone.preconnect {
-                            pool_clone.warmup_cf(&config_clone).await;
+                        if !crate::vless_xhttp::is_enabled() {
+                            pool_clone.warmup(&config_clone).await;
+                            if config_clone.preconnect {
+                                pool_clone.warmup_cf(&config_clone).await;
+                            }
                         }
                     }
                     _ = stop_rx.changed() => break,

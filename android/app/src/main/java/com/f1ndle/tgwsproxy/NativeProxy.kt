@@ -59,6 +59,12 @@ object NativeProxy {
     external fun nativeAutoTune(args: String): String?
 
     @JvmStatic
+    external fun nativeSetWhitelistConfig(enabled: Boolean, configJson: String): String?
+
+    @JvmStatic
+    external fun nativeIsWhitelistActive(): Boolean
+
+    @JvmStatic
     fun onNativeLog(line: String) {
         ProxyBridge.onLog(line)
     }

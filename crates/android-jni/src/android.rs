@@ -27,6 +27,7 @@ use tg_ws_proxy_rs::proxy;
 use tg_ws_proxy_rs::scanner;
 use tg_ws_proxy_rs::server;
 use tg_ws_proxy_rs::stats::STATS;
+use tg_ws_proxy_rs::vless_xhttp;
 use tg_ws_proxy_rs::ws_client;
 
 static JVM: OnceLock<jni::JavaVM> = OnceLock::new();
@@ -352,6 +353,48 @@ pub extern "system" fn Java_com_f1ndle_tgwsproxy_NativeProxy_nativeProbeSnis<'ca
         })
         .into_outcome()
         .into_value()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_f1ndle_tgwsproxy_NativeProxy_nativeSetWhitelistConfig<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    class: JClass<'caller>,
+    enabled: jboolean,
+    config_json: JString<'caller>,
+) -> jstring {
+    unowned_env
+        .with_env(|env| -> jni::errors::Result<jstring> {
+            cache_native_class(env, &class);
+            if enabled != JNI_TRUE {
+                let _ = vless_xhttp::set_config(false, None);
+                return Ok(std::ptr::null_mut());
+            }
+            let json_str: String = match config_json.try_to_string(env) {
+                Ok(s) => s,
+                Err(e) => {
+                    env.exception_clear();
+                    return throw_string(env, &format!("invalid config string: {e}"));
+                }
+            };
+            match vless_xhttp::set_config(true, Some(&json_str)) {
+                Ok(()) => Ok(std::ptr::null_mut()),
+                Err(e) => throw_string(env, &e),
+            }
+        })
+        .into_outcome()
+        .into_value()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_f1ndle_tgwsproxy_NativeProxy_nativeIsWhitelistActive<'caller>(
+    _unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+) -> jboolean {
+    if vless_xhttp::is_enabled() {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
 }
 
 #[unsafe(no_mangle)]

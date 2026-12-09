@@ -192,6 +192,7 @@ class ProxyService : Service() {
         ProxyBridge.clearError()
         goForeground(getString(R.string.status_starting))
         proxyStarted = true
+        WhitelistManager.applyToNative(this)
         val error = NativeProxy.nativeStart(args)
         if (error != null) {
             proxyStarted = false

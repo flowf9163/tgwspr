@@ -191,6 +191,7 @@ pub fn reset_all_cooldowns() {
     UPSTREAM_FAIL.clear_all();
     CF_WORKER_FAIL.clear_all();
     FRONTING_FAIL.clear_all();
+    crate::vless_xhttp::clear_pool();
 }
 
 fn upstream_key(host: &str, port: u16) -> String {
@@ -591,6 +592,8 @@ enum Upstream {
     Ws { ws: TgWsStream, framing: WsFraming },
     /// An upstream MTProto proxy, plain or FakeTLS-wrapped.
     Mtproto(UpstreamConnection),
+    /// Protected VLESS + XHTTP tunnel for Russian mobile white-list bypass.
+    Whitelist(String),
     /// Last resort: a direct TCP connection to this Telegram DC IP.
     Tcp(String),
 }
@@ -668,6 +671,23 @@ fn bridge_selected(
                 },
             ))
         }
+        Upstream::Whitelist(dst) => Box::pin(async move {
+            bridge_vless_xhttp(
+                reader,
+                writer,
+                TcpBridgeParams {
+                    label,
+                    dst: &dst,
+                    relay_init: &relay_init,
+                    ciphers,
+                    dc,
+                    is_media,
+                    connect_timeout: tcp_connect_timeout,
+                    runtime,
+                },
+            )
+            .await;
+        }),
         Upstream::Tcp(dst) => Box::pin(async move {
             bridge_tcp(
                 reader,
@@ -732,6 +752,15 @@ struct Route<'a> {
 /// Without it the direct WebSocket path is skipped entirely and the Python
 /// reference's order is used (Worker, CF proxy, upstream proxies, then TCP).
 async fn select_upstream(route: &Route<'_>, target_ip: Option<&str>) -> Option<Upstream> {
+    if crate::vless_xhttp::is_enabled() {
+        let dst = route
+            .runtime
+            .fallback_ip(route.dc)
+            .or(target_ip)
+            .unwrap_or("149.154.167.51");
+        return Some(Upstream::Whitelist(dst.to_string()));
+    }
+
     let Some(target_ip) = target_ip else {
         // Every log line already carries the DC, so the reason only has to say
         // what is missing.
@@ -1926,6 +1955,118 @@ async fn bridge_tcp(
     );
 }
 
+async fn bridge_vless_xhttp(
+    mut reader: ClientReader,
+    mut writer: ClientWriter,
+    params: TcpBridgeParams<'_>,
+) {
+    let TcpBridgeParams {
+        label,
+        dst,
+        relay_init,
+        ciphers,
+        dc,
+        is_media,
+        connect_timeout,
+        ..
+    } = params;
+
+    let Some(wl_cfg) = crate::vless_xhttp::active_config() else {
+        warn!("[{}] whitelist mode disabled before connect", label);
+        return;
+    };
+
+    let (mut rem_reader, mut rem_writer) =
+        match crate::vless_xhttp::connect(&wl_cfg, dst, 443, relay_init, connect_timeout).await {
+            Ok(pair) => pair,
+            Err(e) => {
+                warn!("[{}] whitelist XHTTP connect failed: {}", label, e);
+                return;
+            }
+        };
+
+    STATS.add_up(relay_init.len() as u64);
+    let _conn_guard = STATS.enter_connection();
+
+    let ConnectionCiphers {
+        mut clt_dec,
+        mut clt_enc,
+        mut tg_enc,
+        mut tg_dec,
+    } = ciphers;
+
+    let start = Instant::now();
+    let bytes_up = Arc::new(StdMutex::new(relay_init.len() as u64));
+    let mut bytes_down = 0u64;
+
+    let upload = tokio::spawn({
+        let mut bytes = UploadCounter::new(Arc::clone(&bytes_up));
+
+        async move {
+            let mut buf = vec![0u8; CLIENT_READ_BUF_SIZE];
+
+            loop {
+                let n = match tokio::time::timeout(BRIDGE_INACTIVITY_TIMEOUT, reader.read(&mut buf))
+                    .await
+                {
+                    Ok(Ok(0)) | Ok(Err(_)) | Err(_) => break,
+                    Ok(Ok(n)) => n,
+                };
+                let chunk = &mut buf[..n];
+
+                clt_dec.apply_keystream(chunk);
+                tg_enc.apply_keystream(chunk);
+
+                if rem_writer.write_all(chunk).await.is_err() {
+                    break;
+                }
+
+                bytes.add(n);
+            }
+            rem_writer.finish().await;
+        }
+    });
+
+    let download = async {
+        let mut buf = vec![0u8; RELAY_BUF_SIZE];
+
+        loop {
+            let n = match tokio::time::timeout(BRIDGE_INACTIVITY_TIMEOUT, rem_reader.read(&mut buf))
+                .await
+            {
+                Ok(Ok(0)) | Ok(Err(_)) | Err(_) => break,
+                Ok(Ok(n)) => n,
+            };
+            let chunk = &mut buf[..n];
+
+            tg_dec.apply_keystream(chunk);
+            clt_enc.apply_keystream(chunk);
+
+            if writer.write_all(chunk).await.is_err() {
+                break;
+            }
+
+            let down_len = n as u64;
+            bytes_down += down_len;
+            STATS.add_down(down_len);
+        }
+    };
+
+    let closed_by = join_bridge(upload, download).await;
+    let bytes_up = *bytes_up.lock().unwrap();
+
+    log_session_closed(
+        label,
+        dc,
+        is_media,
+        "Whitelist-XHTTP",
+        closed_by,
+        bytes_up,
+        bytes_down,
+        start,
+    );
+}
+
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 /// Wait for whichever bridge direction finishes first, then drop the other.
@@ -2295,6 +2436,90 @@ async fn handle_socks5_stream(
         target_ip_opt,
         target_port
     );
+
+    // 5b. If Whitelist Bypass Mode is active, route SOCKS5 directly through VLESS+XHTTP
+    if let Some(wl_cfg) = crate::vless_xhttp::active_config() {
+        let dst = target_ip_opt
+            .map(|ip| ip.to_string())
+            .or_else(|| runtime.fallback_ip(dc).map(str::to_string))
+            .unwrap_or_else(|| "149.154.167.51".to_string());
+        let port = if target_port > 0 { target_port } else { 443 };
+        let (mut rem_reader, mut rem_writer) =
+            match crate::vless_xhttp::connect(&wl_cfg, &dst, port, &init, timeouts.tcp_connect).await
+            {
+                Ok(pair) => pair,
+                Err(e) => {
+                    warn!("[{}] SOCKS5 whitelist XHTTP connect failed: {}", label, e);
+                    return;
+                }
+            };
+        STATS.record_route("Белые списки (SOCKS5)", "Protected CDN");
+        STATS.add_up(init.len() as u64);
+        let _conn_guard = STATS.enter_connection();
+
+        let (mut clt_reader, mut clt_writer) = stream.into_split();
+        let start = Instant::now();
+        let bytes_up = Arc::new(StdMutex::new(init.len() as u64));
+        let mut bytes_down = 0u64;
+
+        let upload = tokio::spawn({
+            let mut bytes = UploadCounter::new(Arc::clone(&bytes_up));
+            async move {
+                let mut buf = vec![0u8; RELAY_BUF_SIZE];
+                loop {
+                    let n = match tokio::time::timeout(
+                        BRIDGE_INACTIVITY_TIMEOUT,
+                        clt_reader.read(&mut buf),
+                    )
+                    .await
+                    {
+                        Ok(Ok(0)) | Ok(Err(_)) | Err(_) => break,
+                        Ok(Ok(n)) => n,
+                    };
+                    if rem_writer.write_all(&buf[..n]).await.is_err() {
+                        break;
+                    }
+                    bytes.add(n);
+                }
+                rem_writer.finish().await;
+            }
+        });
+
+        let download = async {
+            let mut buf = vec![0u8; RELAY_BUF_SIZE];
+            loop {
+                let n = match tokio::time::timeout(
+                    BRIDGE_INACTIVITY_TIMEOUT,
+                    rem_reader.read(&mut buf),
+                )
+                .await
+                {
+                    Ok(Ok(0)) | Ok(Err(_)) | Err(_) => break,
+                    Ok(Ok(n)) => n,
+                };
+                if clt_writer.write_all(&buf[..n]).await.is_err() {
+                    break;
+                }
+                let down_len = n as u64;
+                bytes_down += down_len;
+                STATS.add_down(down_len);
+            }
+        };
+
+        let closed_by = join_bridge(upload, download).await;
+        let bytes_up = *bytes_up.lock().unwrap();
+        log_session_closed(
+            label,
+            dc,
+            is_media,
+            "SOCKS5-XHTTP",
+            closed_by,
+            bytes_up,
+            bytes_down,
+            start,
+        );
+        return;
+    }
 
     // 6. Connect via CF Worker (if configured) or CF WebSocket proxy
     let mut ws_stream: Option<TgWsStream> = None;
