@@ -377,7 +377,7 @@ class ProxyService : Service() {
         if (prevHandle == handle && prevTransport == transportSig) return
 
         val autoPauseVpn = ProxySettingsRepository.isAutoPauseOnVpnEnabled(this)
-        val vpnNow = !TgDirectVpnService.isRunning &&
+        val vpnNow = !TgDirectVpnService.isActiveOrStarting &&
             (caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true || isAnyVpnActive(cm))
         if (autoPauseVpn) {
             if (vpnNow && !pausedByVpn && proxyStarted) {

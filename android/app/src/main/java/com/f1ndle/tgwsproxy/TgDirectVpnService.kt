@@ -106,14 +106,19 @@ class TgDirectVpnService : VpnService() {
         val tunnelNow = WhitelistManager.applyToNative(this)
         lastTunnelActive = tunnelNow
 
+        // Mark active BEFORE establish() so ProxyService's NetworkCallback never mistakes
+        // our own per-app Telegram VPN for an external system VPN and pauses itself.
+        isEstablishing = true
         val pfd = try {
             builder.establish()
         } catch (e: Throwable) {
+            isEstablishing = false
             ProxyBridge.reportError("Ошибка создания прямого туннеля: ${e.message}")
             stopSelf()
             return
         }
         if (pfd == null) {
+            isEstablishing = false
             ProxyBridge.reportError("Нет разрешения VPN для прямого обхода Telegram")
             stopSelf()
             return
@@ -126,12 +131,14 @@ class TgDirectVpnService : VpnService() {
 
         val err = NativeProxy.nativeStartTun(fd, localPort)
         if (err != null) {
+            isEstablishing = false
             ProxyBridge.reportError("Не удалось запустить прямой туннель: $err")
             stopDirectVpn()
             return
         }
 
         _running.value = true
+        isEstablishing = false
         WhitelistManager.notifyChanged()
         ProxyBridge.onLog(
             "[direct-tg] Прямой обход Telegram запущен ($addedCount прил., " +
@@ -304,8 +311,12 @@ class TgDirectVpnService : VpnService() {
 
         private val _running = MutableStateFlow(false)
         val running: StateFlow<Boolean> = _running.asStateFlow()
+        @Volatile
+        private var isEstablishing: Boolean = false
         val isRunning: Boolean
             get() = _running.value
+        val isActiveOrStarting: Boolean
+            get() = isEstablishing || _running.value
 
         fun start(context: Context, localSocksPort: Int) {
             val intent = Intent(context, TgDirectVpnService::class.java).apply {

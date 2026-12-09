@@ -127,44 +127,44 @@ pub async fn run_with_listen_and_reset(
     tokio::pin!(shutdown);
 
     // ── Remote managed domain list (--domains-url) ────────────────────────
-    if let Some(ref domains_url) = config.domains_url {
-        info!("Fetching managed CF domain list from {}…", domains_url);
-        let remote_domains = tokio::select! {
-            _ = &mut shutdown => {
-                info!("proxy stopped");
-                return Ok(());
-            }
-            fetched = default_domains::fetch_remote_domains_with_outbound(domains_url, runtime.outbound()) => fetched,
-        };
-        if !remote_domains.is_empty() {
-            info!("  Got {} managed CF domain(s)", remote_domains.len());
-            for d in remote_domains {
-                if !config.cf_domains.contains(&d) {
-                    config.cf_domains.push(d);
+    // Skip remote CF domain fetches while Whitelist Bypass Mode is active:
+    // under mobile white-lists both ota.f1ndle.biz and GitHub are blocked,
+    // which would stall TCP listener bind for 20-40s.
+    if !crate::vless_xhttp::is_enabled() {
+        if let Some(ref domains_url) = config.domains_url {
+            info!("Fetching managed CF domain list from {}…", domains_url);
+            let remote_domains = tokio::select! {
+                _ = &mut shutdown => {
+                    info!("proxy stopped");
+                    return Ok(());
+                }
+                fetched = default_domains::fetch_remote_domains_with_outbound(domains_url, runtime.outbound()) => fetched,
+            };
+            if !remote_domains.is_empty() {
+                info!("  Got {} managed CF domain(s)", remote_domains.len());
+                for d in remote_domains {
+                    if !config.cf_domains.contains(&d) {
+                        config.cf_domains.push(d);
+                    }
                 }
             }
         }
-    }
 
-    // ── Default CF domain list (--default-domains) ────────────────────────
-    // Fetch the obfuscated domain list from GitHub, deobfuscate it, and
-    // append the resulting domains to any that were supplied with --cf-domain.
-    // Done once here so both --check mode and the normal server path share
-    // the same fetched list.  The fetch selects on `shutdown` so an embedder
-    // can cancel a slow fetch instead of blocking a stop for the full timeout.
-    if config.default_domains {
-        info!("Fetching default CF proxy domain list from GitHub…");
-        let fetched = tokio::select! {
-            _ = &mut shutdown => {
-                info!("proxy stopped");
-                return Ok(());
-            }
-            fetched = default_domains::fetch_default_domains_with_outbound(runtime.outbound()) => fetched,
-        };
-        info!("  Got {} default CF domain(s)", fetched.len());
-        for d in fetched {
-            if !config.cf_domains.contains(&d) {
-                config.cf_domains.push(d);
+        // ── Default CF domain list (--default-domains) ────────────────────────
+        if config.default_domains {
+            info!("Fetching default CF proxy domain list from GitHub…");
+            let fetched = tokio::select! {
+                _ = &mut shutdown => {
+                    info!("proxy stopped");
+                    return Ok(());
+                }
+                fetched = default_domains::fetch_default_domains_with_outbound(runtime.outbound()) => fetched,
+            };
+            info!("  Got {} default CF domain(s)", fetched.len());
+            for d in fetched {
+                if !config.cf_domains.contains(&d) {
+                    config.cf_domains.push(d);
+                }
             }
         }
     }

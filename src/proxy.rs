@@ -2409,44 +2409,31 @@ async fn handle_socks5_stream(
         return;
     }
 
-    // 4. Read 64 bytes MTProto init from client
-    let mut init = [0u8; 64];
-    if tokio::time::timeout(timeouts.handshake, stream.read_exact(&mut init))
-        .await
-        .map_err(|_| ())
-        .and_then(|r| r.map_err(|_| ()))
-        .is_err()
-    {
-        return;
-    }
-
-    // 5. Determine DC and is_media
-    let (dc, is_media) = if let Some((extracted_dc, extracted_media)) = dc_from_socks5_init(&init) {
-        (extracted_dc, extracted_media)
-    } else if let Some(ip) = target_ip_opt {
-        dc_from_ip(ip)
-    } else {
-        (2, false)
-    };
-
-    debug!(
-        "[{}] SOCKS5 CONNECT to DC{}{} (dst: {:?}:{})",
-        label,
-        dc,
-        media_tag(is_media),
-        target_ip_opt,
-        target_port
-    );
-
-    // 5b. If Whitelist Bypass Mode is active, route SOCKS5 directly through VLESS+XHTTP
+    // 3b. If Whitelist Bypass Mode is active, read the first chunk (any size, including
+    // 64B MTProto init + initial request together) and bridge straight over VLESS+XHTTP.
     if let Some(wl_cfg) = crate::vless_xhttp::active_config() {
+        let mut first_buf = vec![0u8; 4096];
+        let first_n = match tokio::time::timeout(timeouts.handshake, stream.read(&mut first_buf)).await {
+            Ok(Ok(n)) if n > 0 => n,
+            _ => return,
+        };
+        let first_slice = &first_buf[..first_n];
+        let (dc, is_media) = if first_n >= 64
+            && let Some((extracted_dc, extracted_media)) = dc_from_socks5_init(&first_slice[..64])
+        {
+            (extracted_dc, extracted_media)
+        } else if let Some(ip) = target_ip_opt {
+            dc_from_ip(ip)
+        } else {
+            (2, false)
+        };
         let dst = target_ip_opt
             .map(|ip| ip.to_string())
             .or_else(|| runtime.fallback_ip(dc).map(str::to_string))
             .unwrap_or_else(|| "149.154.167.51".to_string());
         let port = if target_port > 0 { target_port } else { 443 };
         let (mut rem_reader, mut rem_writer) =
-            match crate::vless_xhttp::connect(&wl_cfg, &dst, port, &init, timeouts.cf_connect).await
+            match crate::vless_xhttp::connect(&wl_cfg, &dst, port, first_slice, timeouts.cf_connect).await
             {
                 Ok(pair) => pair,
                 Err(e) => {
@@ -2455,12 +2442,12 @@ async fn handle_socks5_stream(
                 }
             };
         STATS.record_route("Белые списки (SOCKS5)", "Protected CDN");
-        STATS.add_up(init.len() as u64);
+        STATS.add_up(first_n as u64);
         let _conn_guard = STATS.enter_connection();
 
         let (mut clt_reader, mut clt_writer) = stream.into_split();
         let start = Instant::now();
-        let bytes_up = Arc::new(StdMutex::new(init.len() as u64));
+        let bytes_up = Arc::new(StdMutex::new(first_n as u64));
         let mut bytes_down = 0u64;
 
         let upload = tokio::spawn({
@@ -2521,6 +2508,35 @@ async fn handle_socks5_stream(
         );
         return;
     }
+
+    // 4. Read 64 bytes MTProto init from client
+    let mut init = [0u8; 64];
+    if tokio::time::timeout(timeouts.handshake, stream.read_exact(&mut init))
+        .await
+        .map_err(|_| ())
+        .and_then(|r| r.map_err(|_| ()))
+        .is_err()
+    {
+        return;
+    }
+
+    // 5. Determine DC and is_media
+    let (dc, is_media) = if let Some((extracted_dc, extracted_media)) = dc_from_socks5_init(&init) {
+        (extracted_dc, extracted_media)
+    } else if let Some(ip) = target_ip_opt {
+        dc_from_ip(ip)
+    } else {
+        (2, false)
+    };
+
+    debug!(
+        "[{}] SOCKS5 CONNECT to DC{}{} (dst: {:?}:{})",
+        label,
+        dc,
+        media_tag(is_media),
+        target_ip_opt,
+        target_port
+    );
 
     // 6. Connect via CF Worker (if configured) or CF WebSocket proxy
     let mut ws_stream: Option<TgWsStream> = None;

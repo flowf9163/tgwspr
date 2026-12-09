@@ -204,6 +204,7 @@ fn h2_pool() -> &'static AsyncMutex<Option<PooledH2>> {
 static H2_TLS_CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
 
 fn h2_tls_config() -> Arc<rustls::ClientConfig> {
+    crate::server::install_crypto_provider();
     H2_TLS_CONFIG
         .get_or_init(|| {
             let root_store = rustls::RootCertStore {
@@ -582,9 +583,20 @@ async fn send_single_uplink(
     Err(io::Error::other("xhttp uplink retries exhausted"))
 }
 
+enum ReaderState {
+    AwaitingHeaders {
+        fut: h2::client::ResponseFuture,
+        timeout: Duration,
+        started: Instant,
+        fingerprint: u64,
+    },
+    Streaming(h2::RecvStream),
+    Closed,
+}
+
 /// Downlink reader half of a VLESS + XHTTP session.
 pub struct VlessXhttpReader {
-    recv: h2::RecvStream,
+    state: ReaderState,
     vless_parsed: bool,
     header_buf: Vec<u8>,
     pending: Bytes,
@@ -604,20 +616,74 @@ impl VlessXhttpReader {
                 return Ok(n);
             }
 
-            let next_chunk = match self.recv.data().await {
+            // Lazily resolve downlink HTTP/2 response headers so uplink packets (seq >= 1)
+            // are never blocked waiting for the CDN to flush downlink headers.
+            if matches!(self.state, ReaderState::AwaitingHeaders { .. }) {
+                let prev = std::mem::replace(&mut self.state, ReaderState::Closed);
+                if let ReaderState::AwaitingHeaders {
+                    fut,
+                    timeout,
+                    started,
+                    fingerprint,
+                } = prev
+                {
+                    let dl_resp = match tokio::time::timeout(timeout, fut).await {
+                        Ok(Ok(r)) => r,
+                        Ok(Err(e)) => {
+                            drop_pool_if_matching(fingerprint).await;
+                            STATS.record_ws_failure();
+                            return Err(io::Error::other(format!("xhttp downlink resp failed: {e}")));
+                        }
+                        Err(_) => {
+                            STATS.record_ws_failure();
+                            return Err(io::Error::new(
+                                io::ErrorKind::TimedOut,
+                                "xhttp downlink handshake timeout",
+                            ));
+                        }
+                    };
+
+                    if dl_resp.status() != StatusCode::OK {
+                        STATS.record_ws_failure();
+                        warn!(
+                            "whitelist xhttp downlink rejected (HTTP {})",
+                            dl_resp.status().as_u16()
+                        );
+                        return Err(io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            format!("xhttp downlink rejected (HTTP {})", dl_resp.status().as_u16()),
+                        ));
+                    }
+
+                    let rtt_ms = started.elapsed().as_millis().max(1) as u64;
+                    STATS.record_rtt_ms(rtt_ms);
+                    self.state = ReaderState::Streaming(dl_resp.into_body());
+                }
+            }
+
+            let recv = match &mut self.state {
+                ReaderState::Streaming(r) => r,
+                _ => return Ok(0),
+            };
+
+            let next_chunk = match recv.data().await {
                 Some(Ok(chunk)) => {
                     if !chunk.is_empty() {
-                        let _ = self.recv.flow_control().release_capacity(chunk.len());
+                        let _ = recv.flow_control().release_capacity(chunk.len());
                     }
                     chunk
                 }
                 Some(Err(e)) => {
+                    self.state = ReaderState::Closed;
                     return Err(io::Error::new(
                         io::ErrorKind::ConnectionReset,
                         format!("xhttp downlink error: {e}"),
                     ));
                 }
-                None => return Ok(0),
+                None => {
+                    self.state = ReaderState::Closed;
+                    return Ok(0);
+                }
             };
 
             if next_chunk.is_empty() {
@@ -631,6 +697,7 @@ impl VlessXhttpReader {
                 }
                 let version = self.header_buf[0];
                 if version != 0x00 {
+                    self.state = ReaderState::Closed;
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
                         format!("unexpected VLESS response version {version}"),
@@ -734,6 +801,10 @@ impl Drop for VlessXhttpWriter {
 
 /// Open a VLESS + XHTTP (`packet-up`) TCP stream to `dst:port` carrying `initial_payload`
 /// inside packet `seq = 0`.
+///
+/// The downlink GET stream is sent immediately alongside `seq = 0`, and its response
+/// headers are awaited lazily inside [`VlessXhttpReader::read`] so the caller can begin
+/// sending `seq >= 1` packets immediately without deadlocking behind CDN response buffering.
 pub async fn connect(
     cfg: &Arc<WhitelistConfig>,
     dst: &str,
@@ -745,55 +816,34 @@ pub async fn connect(
     let session_id = random_session_id();
     let seq0_bytes = encode_vless_tcp_request(&cfg.uuid_bytes, dst, port, initial_payload)?;
 
-    let mut sender = get_h2_sender(cfg, timeout).await?;
+    // Open downlink GET stream (retry once if cached H2 connection closed across runtime restarts)
+    let mut dl_resp_fut_opt = None;
+    let mut last_dl_err = None;
+    for attempt in 0..2 {
+        let mut sender = get_h2_sender(cfg, timeout).await?;
+        let dl_req = build_downlink_request(cfg, &session_id)?;
+        match sender.send_request(dl_req, true) {
+            Ok((fut, _)) => {
+                dl_resp_fut_opt = Some(fut);
+                break;
+            }
+            Err(e) => {
+                drop_pool_if_matching(cfg.fingerprint).await;
+                last_dl_err = Some(io::Error::other(format!("xhttp downlink send failed: {e}")));
+                if attempt == 0 {
+                    continue;
+                }
+            }
+        }
+    }
+    let dl_resp_fut = dl_resp_fut_opt
+        .ok_or_else(|| last_dl_err.unwrap_or_else(|| io::Error::other("xhttp downlink failed")))?;
 
-    // Open downlink GET stream first so Xray creates the session and is ready to flush response
-    let dl_req = build_downlink_request(cfg, &session_id)?;
-    let (dl_resp_fut, _) = sender.send_request(dl_req, true).map_err(|e| {
-        let fp = cfg.fingerprint;
-        tokio::spawn(async move { drop_pool_if_matching(fp).await });
-        io::Error::other(format!("xhttp downlink send failed: {e}"))
-    })?;
-
-    // Send VLESS request header + initial payload as uplink packet seq=0
-    let ul0_fut = send_single_uplink(cfg, &session_id, 0, &seq0_bytes, timeout);
-
-    let (dl_res, ul0_res) = tokio::join!(
-        tokio::time::timeout(timeout, dl_resp_fut),
-        ul0_fut
-    );
-
-    if let Err(e) = ul0_res {
+    // Send VLESS request header + initial payload as uplink packet seq=0.
+    // Xray responds 200 OK immediately on uplink GET without waiting for remote server bytes.
+    if let Err(e) = send_single_uplink(cfg, &session_id, 0, &seq0_bytes, timeout).await {
         STATS.record_ws_failure();
         return Err(e);
-    }
-
-    let dl_resp = match dl_res {
-        Ok(Ok(r)) => r,
-        Ok(Err(e)) => {
-            drop_pool_if_matching(cfg.fingerprint).await;
-            STATS.record_ws_failure();
-            return Err(io::Error::other(format!("xhttp downlink resp failed: {e}")));
-        }
-        Err(_) => {
-            STATS.record_ws_failure();
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "xhttp downlink handshake timeout",
-            ));
-        }
-    };
-
-    if dl_resp.status() != StatusCode::OK {
-        STATS.record_ws_failure();
-        warn!(
-            "whitelist xhttp downlink rejected (HTTP {})",
-            dl_resp.status().as_u16()
-        );
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!("xhttp downlink rejected (HTTP {})", dl_resp.status().as_u16()),
-        ));
     }
 
     let rtt_ms = started.elapsed().as_millis().max(1) as u64;
@@ -801,7 +851,12 @@ pub async fn connect(
     STATS.record_route("Белые списки (XHTTP)", "Protected CDN");
 
     let reader = VlessXhttpReader {
-        recv: dl_resp.into_body(),
+        state: ReaderState::AwaitingHeaders {
+            fut: dl_resp_fut,
+            timeout: timeout.max(Duration::from_secs(20)),
+            started,
+            fingerprint: cfg.fingerprint,
+        },
         vless_parsed: false,
         header_buf: Vec::with_capacity(16),
         pending: Bytes::new(),
