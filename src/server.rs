@@ -121,7 +121,7 @@ pub async fn run_with_listen_and_reset(
                 config.fronting_domain.clone(),
                 Duration::from_secs(config.fronting_cooldown),
             )
-            .with_cf_ip(config.cf_ip().map(str::to_string)),
+            .with_cf_ips(config.cf_ips()),
     );
 
     tokio::pin!(shutdown);
@@ -318,8 +318,18 @@ pub async fn run_with_listen_and_reset(
         info!("  DoH resolver:   {}", doh_summary);
     }
 
-    if let Some(cf_ip) = runtime.cf_ip() {
+    if runtime.cf_ips().len() > 1 {
+        info!(
+            "  Clean CF IP:    pool of {} IPs (active: {})",
+            runtime.cf_ips().len(),
+            runtime.cf_ip().unwrap_or("?")
+        );
+    } else if let Some(cf_ip) = runtime.cf_ip() {
         info!("  Clean CF IP:    {}", cf_ip);
+    }
+
+    if config.cf_race {
+        info!("  CF domain race: enabled (top 3 concurrent)");
     }
 
     if config.watchdog {
@@ -448,6 +458,11 @@ pub async fn run_with_listen_and_reset(
                             runtime_clone.deactivate_fronting();
                             runtime_clone.outbound().clear_dns_cache();
                             pool_clone.clear_all().await;
+                            if runtime_clone.cf_ips().len() > 1
+                                && let Some(next_ip) = runtime_clone.rotate_cf_ip()
+                            {
+                                warn!("[watchdog] rotated Clean CF IP → {}", next_ip);
+                            }
                             warn!(
                                 "[watchdog] {} consecutive WS failures — auto-healed pool, cooldowns & DNS cache",
                                 fails

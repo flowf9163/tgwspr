@@ -1,5 +1,6 @@
 package com.f1ndle.tgwsproxy.ui
 
+import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
@@ -53,6 +54,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -69,6 +72,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
@@ -174,20 +178,40 @@ val AmoledAppColors = AppColors(
 )
 
 val LocalAppColors = staticCompositionLocalOf { DarkAppColors }
+private val LocalSettingsSearchQuery = staticCompositionLocalOf { "" }
 
 @Composable
 fun TgWsTheme(
     themeMode: String = "dark",
+    accentColor: String = "blue",
     content: @Composable () -> Unit,
 ) {
     val isSystemDark = isSystemInDarkTheme()
-    val appColors = when (themeMode) {
+    val baseColors = when (themeMode) {
         "light" -> LightAppColors
         "amoled" -> AmoledAppColors
         "dark" -> DarkAppColors
         else -> if (isSystemDark) DarkAppColors else LightAppColors
     }
-    val isDark = appColors.isDark
+    val isDark = baseColors.isDark
+    val context = LocalContext.current
+    val resolvedAccent = when (accentColor) {
+        "emerald" -> if (isDark) Color(0xFF34D399) else Color(0xFF059669)
+        "purple" -> if (isDark) Color(0xFFA78BFA) else Color(0xFF7C3AED)
+        "amber" -> if (isDark) Color(0xFFF59E0B) else Color(0xFFD97706)
+        "graphite" -> if (isDark) Color(0xFF94A3B8) else Color(0xFF475569)
+        "dynamic" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (isDark) dynamicDarkColorScheme(context).primary else dynamicLightColorScheme(context).primary
+        } else {
+            baseColors.accent
+        }
+        else -> baseColors.accent
+    }
+    val appColors = baseColors.copy(
+        accent = resolvedAccent,
+        powerIconActive = resolvedAccent,
+        powerButtonActive = resolvedAccent.copy(alpha = if (isDark) 0.24f else 0.18f),
+    )
     val colorScheme = if (isDark) {
         darkColorScheme(
             primary = appColors.accent,
@@ -221,6 +245,7 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
 
     val config by viewModel.config.collectAsStateWithLifecycle()
     val running by viewModel.running.collectAsStateWithLifecycle()
+    val pausedByVpn by viewModel.pausedByVpn.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val stats by viewModel.stats.collectAsStateWithLifecycle()
     val speedHistory by viewModel.speedHistory.collectAsStateWithLifecycle()
@@ -277,6 +302,17 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
     val cfScanResults by viewModel.cfScanResults.collectAsStateWithLifecycle()
     val isRunningSpeedTest by viewModel.isRunningSpeedTest.collectAsStateWithLifecycle()
     val speedTestReport by viewModel.speedTestReport.collectAsStateWithLifecycle()
+    val showAccentDialog by viewModel.showAccentDialog.collectAsStateWithLifecycle()
+    val showCoreTuningDialog by viewModel.showCoreTuningDialog.collectAsStateWithLifecycle()
+    val showSniCheckDialog by viewModel.showSniCheckDialog.collectAsStateWithLifecycle()
+    val isProbingSnis by viewModel.isProbingSnis.collectAsStateWithLifecycle()
+    val sniProbeResults by viewModel.sniProbeResults.collectAsStateWithLifecycle()
+    val showAutoTuneDialog by viewModel.showAutoTuneDialog.collectAsStateWithLifecycle()
+    val isRunningAutoTune by viewModel.isRunningAutoTune.collectAsStateWithLifecycle()
+    val autoTuneReport by viewModel.autoTuneReport.collectAsStateWithLifecycle()
+    val isProbingRtt by viewModel.isProbingRtt.collectAsStateWithLifecycle()
+
+    var settingsSearchQuery by remember { mutableStateOf("") }
 
     LaunchedEffect(floatingQuote) {
         if (floatingQuote != null) {
@@ -471,27 +507,80 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                                         modifier = Modifier
                                             .size(12.dp)
                                             .clip(CircleShape)
-                                            .background(if (running) colors.statusGreen else colors.statusRed),
+                                            .background(
+                                                when {
+                                                    pausedByVpn -> Color(0xFFF59E0B)
+                                                    running -> colors.statusGreen
+                                                    else -> colors.statusRed
+                                                },
+                                            ),
                                     )
                                     Spacer(Modifier.width(12.dp))
                                     Text(
-                                        text = stringResource(if (running) R.string.status_running else R.string.status_stopped),
+                                        text = when {
+                                            pausedByVpn -> stringResource(R.string.status_paused_vpn)
+                                            running -> stringResource(R.string.status_running)
+                                            else -> stringResource(R.string.status_stopped)
+                                        },
                                         style = MaterialTheme.typography.titleLarge.copy(
                                             fontWeight = FontWeight.SemiBold,
                                             color = colors.textPrimary,
-                                            fontSize = 20.sp,
+                                            fontSize = if (pausedByVpn) 17.sp else 20.sp,
                                         ),
                                     )
                                 }
 
-                                Text(
-                                    text = ":${config.port}",
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        color = colors.textSecondary,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Medium,
-                                    ),
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    if (running) {
+                                        val rtt = stats.lastRttMs
+                                        val rttColor = when {
+                                            rtt <= 0L -> colors.textSecondary
+                                            rtt < 120L -> colors.statusGreen
+                                            rtt < 260L -> Color(0xFFF59E0B)
+                                            else -> colors.statusRed
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(colors.background)
+                                                .clickable { viewModel.probeLiveRtt() }
+                                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(6.dp)
+                                                    .clip(CircleShape)
+                                                    .background(rttColor),
+                                            )
+                                            Text(
+                                                text = when {
+                                                    isProbingRtt -> "…"
+                                                    rtt > 0L -> "$rtt мс"
+                                                    else -> stringResource(R.string.rtt_ping_btn)
+                                                },
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    color = rttColor,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 11.sp,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = ":${config.port}",
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            color = colors.textSecondary,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Medium,
+                                        ),
+                                    )
+                                }
                             }
 
                             Spacer(Modifier.height(if (config.compactMode) 14.dp else 22.dp))
@@ -717,6 +806,48 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                         )
                     }
 
+                    Spacer(Modifier.height(10.dp))
+
+                    // 1-Tap Network Auto-Tune Wizard Button
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { viewModel.openAutoTuneAndRun() },
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = colors.surface),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_tool_tune),
+                                contentDescription = null,
+                                tint = colors.accent,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.autotune_home_btn),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    color = colors.textPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                ),
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "→",
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    color = colors.accent,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                            )
+                        }
+                    }
+
                     Spacer(Modifier.height(18.dp))
 
                     // Quick Scenario Presets
@@ -831,7 +962,7 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 20.dp),
+                            .padding(bottom = 14.dp),
                     ) {
                         Text(
                             text = stringResource(R.string.settings_screen_title),
@@ -850,6 +981,40 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                             ),
                         )
                     }
+
+                    // Live Search Bar for Settings
+                    OutlinedTextField(
+                        value = settingsSearchQuery,
+                        onValueChange = { settingsSearchQuery = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 18.dp),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        placeholder = {
+                            Text(
+                                text = stringResource(R.string.settings_search_placeholder),
+                                color = colors.textMuted,
+                                fontSize = 14.sp,
+                            )
+                        },
+                        trailingIcon = if (settingsSearchQuery.isNotBlank()) {
+                            {
+                                IconButton(onClick = { settingsSearchQuery = "" }) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_close),
+                                        contentDescription = stringResource(R.string.action_clear),
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                    )
+
+                    CompositionLocalProvider(LocalSettingsSearchQuery provides settingsSearchQuery.trim()) {
 
                     // 0. Profiles & Scenarios Section
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -1024,6 +1189,13 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                                 )
 
                                 SettingSwitchItem(
+                                    title = stringResource(R.string.setting_cf_race_title),
+                                    subtitle = stringResource(R.string.setting_cf_race_desc),
+                                    checked = config.cfRaceEnabled,
+                                    onCheckedChange = viewModel::updateCfRaceEnabled,
+                                )
+
+                                SettingSwitchItem(
                                     title = stringResource(R.string.setting_tcp_fallback_title),
                                     subtitle = stringResource(R.string.setting_tcp_fallback_desc),
                                     checked = config.tcpFallback,
@@ -1035,6 +1207,13 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                                     subtitle = stringResource(R.string.setting_auto_reconnect_desc),
                                     checked = config.autoReconnect,
                                     onCheckedChange = viewModel::updateAutoReconnect,
+                                )
+
+                                SettingSwitchItem(
+                                    title = stringResource(R.string.setting_auto_pause_vpn_title),
+                                    subtitle = stringResource(R.string.setting_auto_pause_vpn_desc),
+                                    checked = config.autoPauseOnVpn,
+                                    onCheckedChange = viewModel::updateAutoPauseOnVpn,
                                 )
 
                                 SettingSwitchItem(
@@ -1134,9 +1313,21 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                                 )
 
                                 SettingClickableItem(
+                                    title = stringResource(R.string.setting_autotune_title),
+                                    subtitle = stringResource(R.string.setting_autotune_desc),
+                                    onClick = viewModel::openAutoTuneAndRun,
+                                )
+
+                                SettingClickableItem(
                                     title = stringResource(R.string.setting_cf_scanner_title),
                                     subtitle = stringResource(R.string.setting_cf_scanner_desc),
                                     onClick = viewModel::openCfScannerAndRun,
+                                )
+
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_sni_checker_title),
+                                    subtitle = stringResource(R.string.setting_sni_checker_desc),
+                                    onClick = { viewModel.openSniChecker("faketls") },
                                 )
 
                                 SettingClickableItem(
@@ -1227,6 +1418,12 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                                     },
                                     onClick = { viewModel.setShowOutboundProxyDialog(true) },
                                 )
+
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_core_tuning_title),
+                                    subtitle = "WS ${config.wsConnectTimeout}с · CF ${config.cfConnectTimeout}с · пул ${config.poolMaxAge}с",
+                                    onClick = { viewModel.setShowCoreTuningDialog(true) },
+                                )
                             }
                         }
                     }
@@ -1266,6 +1463,20 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                                     title = stringResource(R.string.setting_theme_title),
                                     subtitle = themeSubtitle,
                                     onClick = { viewModel.setShowThemeDialog(true) },
+                                )
+
+                                val accentSubtitle = when (config.accentColor) {
+                                    "emerald" -> stringResource(R.string.accent_emerald)
+                                    "purple" -> stringResource(R.string.accent_purple)
+                                    "amber" -> stringResource(R.string.accent_amber)
+                                    "graphite" -> stringResource(R.string.accent_graphite)
+                                    "dynamic" -> stringResource(R.string.accent_dynamic)
+                                    else -> stringResource(R.string.accent_blue)
+                                }
+                                SettingClickableItem(
+                                    title = stringResource(R.string.setting_accent_title),
+                                    subtitle = accentSubtitle,
+                                    onClick = { viewModel.setShowAccentDialog(true) },
                                 )
 
                                 SettingSwitchItem(
@@ -1475,6 +1686,8 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                             }
                         }
                     }
+
+                    } // end CompositionLocalProvider(LocalSettingsSearchQuery)
 
                     Spacer(Modifier.height(28.dp))
                 }
@@ -1880,6 +2093,23 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                                 Text(preset.substringBefore("."), fontSize = 11.sp)
                             }
                         }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = {
+                            viewModel.setShowFaketlsDialog(false)
+                            viewModel.openSniChecker("faketls")
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.buttonBackground),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.sni_check_btn),
+                            color = colors.accent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
                 }
             },
@@ -2458,7 +2688,80 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
 
                 Spacer(Modifier.height(8.dp))
 
-                val logs = viewModel.logs
+                var logFilterMode by remember { mutableStateOf("all") }
+                var logSearchQuery by remember { mutableStateOf("") }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val filterOptions = listOf(
+                        "all" to stringResource(R.string.logs_filter_all),
+                        "err" to stringResource(R.string.logs_filter_errors),
+                        "net" to stringResource(R.string.logs_filter_network),
+                    )
+                    filterOptions.forEach { (key, label) ->
+                        val active = logFilterMode == key
+                        OutlinedButton(
+                            onClick = { logFilterMode = key },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(30.dp),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (active) colors.accent.copy(alpha = 0.2f) else Color.Transparent,
+                            ),
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 11.sp,
+                                color = if (active) colors.accent else colors.textSecondary,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(6.dp))
+
+                OutlinedTextField(
+                    value = logSearchQuery,
+                    onValueChange = { logSearchQuery = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    placeholder = {
+                        Text(
+                            text = stringResource(R.string.logs_search_placeholder),
+                            color = colors.textMuted,
+                            fontSize = 12.sp,
+                        )
+                    },
+                )
+
+                Spacer(Modifier.height(8.dp))
+
+                val allLogs = viewModel.logs
+                val logs = allLogs.filter { line ->
+                    val text = line.text
+                    val matchesCategory = when (logFilterMode) {
+                        "err" -> text.contains("ERROR", ignoreCase = true) ||
+                            text.contains("WARN", ignoreCase = true) ||
+                            text.contains("fail", ignoreCase = true) ||
+                            text.contains("timeout", ignoreCase = true)
+                        "net" -> text.contains("CF ", ignoreCase = true) ||
+                            text.contains("WS ", ignoreCase = true) ||
+                            text.contains("DC", ignoreCase = false) ||
+                            text.contains("network", ignoreCase = true) ||
+                            text.contains("watchdog", ignoreCase = true) ||
+                            text.contains("vpn", ignoreCase = true) ||
+                            text.contains("DoH", ignoreCase = true)
+                        else -> true
+                    }
+                    val matchesQuery = logSearchQuery.isBlank() || text.contains(logSearchQuery.trim(), ignoreCase = true)
+                    matchesCategory && matchesQuery
+                }
                 val listState = rememberLazyListState()
 
                 LaunchedEffect(logs.size) {
@@ -2528,7 +2831,44 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
             results = cfScanResults,
             onRetry = viewModel::runCfIpScan,
             onSelectIp = viewModel::selectScannedCfIp,
+            onSelectIpPool = viewModel::selectScannedCfIpPool,
             onDismiss = { viewModel.setShowCfScannerDialog(false) },
+        )
+    }
+
+    if (showAccentDialog) {
+        AccentColorDialog(
+            currentAccent = config.accentColor,
+            onSelect = viewModel::updateAccentColor,
+            onDismiss = { viewModel.setShowAccentDialog(false) },
+        )
+    }
+
+    if (showCoreTuningDialog) {
+        CoreTuningDialog(
+            config = config,
+            onSave = viewModel::updateCoreTuning,
+            onDismiss = { viewModel.setShowCoreTuningDialog(false) },
+        )
+    }
+
+    if (showSniCheckDialog) {
+        SniCheckDialog(
+            isProbing = isProbingSnis,
+            results = sniProbeResults,
+            onRetry = viewModel::runSniProbe,
+            onSelectSni = viewModel::selectProbedSni,
+            onDismiss = { viewModel.setShowSniCheckDialog(false) },
+        )
+    }
+
+    if (showAutoTuneDialog) {
+        AutoTuneDialog(
+            isRunning = isRunningAutoTune,
+            report = autoTuneReport,
+            onRetry = viewModel::runAutoTune,
+            onApply = viewModel::applyAutoTuneResult,
+            onDismiss = { viewModel.setShowAutoTuneDialog(false) },
         )
     }
 
@@ -2639,6 +2979,8 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
             config = config,
             lanIp = lanIp,
             onRefreshIp = viewModel::refreshLanIp,
+            onAddExtraSecret = viewModel::addExtraLanSecret,
+            onRemoveExtraSecret = viewModel::removeExtraLanSecret,
             onCopyLink = { link -> viewModel.copyToClipboard("TG Proxy Link", link, copiedMsg) },
             onDismiss = { viewModel.setShowLanQrDialog(false) },
         )
@@ -2647,6 +2989,7 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
     if (showFrontingDialog) {
         FrontingDomainDialog(
             currentValue = config.frontingDomain,
+            onOpenSniChecker = { viewModel.openSniChecker("fronting") },
             onSave = viewModel::updateFrontingDomain,
             onDismiss = { viewModel.setShowFrontingDialog(false) },
         )
@@ -2716,6 +3059,13 @@ private fun SettingSwitchItem(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
+    val searchQuery = LocalSettingsSearchQuery.current
+    if (searchQuery.isNotBlank() &&
+        !title.contains(searchQuery, ignoreCase = true) &&
+        !subtitle.contains(searchQuery, ignoreCase = true)
+    ) {
+        return
+    }
     val colors = LocalAppColors.current
     Row(
         modifier = Modifier
@@ -2763,6 +3113,13 @@ private fun SettingClickableItem(
     subtitle: String,
     onClick: () -> Unit,
 ) {
+    val searchQuery = LocalSettingsSearchQuery.current
+    if (searchQuery.isNotBlank() &&
+        !title.contains(searchQuery, ignoreCase = true) &&
+        !subtitle.contains(searchQuery, ignoreCase = true)
+    ) {
+        return
+    }
     val colors = LocalAppColors.current
     Row(
         modifier = Modifier

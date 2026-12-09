@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -875,11 +876,24 @@ internal fun LanQrDialog(
     config: ProxyConfigData,
     lanIp: String?,
     onRefreshIp: () -> Unit,
+    onAddExtraSecret: () -> Unit,
+    onRemoveExtraSecret: (String) -> Unit,
     onCopyLink: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = LocalAppColors.current
     var useSocks5 by remember { mutableStateOf(config.connectionMode == "socks5") }
+    val allSecrets = remember(config.secret, config.extraSecrets) {
+        buildList {
+            add(config.secret)
+            config.extraSecretsList().forEach { extra ->
+                if (extra != config.secret) add(extra)
+            }
+        }
+    }
+    var selectedSecretIdx by remember(allSecrets.size) { mutableStateOf(0) }
+    val safeIdx = selectedSecretIdx.coerceIn(0, (allSecrets.size - 1).coerceAtLeast(0))
+    val activeSecret = allSecrets.getOrElse(safeIdx) { config.secret }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -969,12 +983,69 @@ internal fun LanQrDialog(
                         }
                     }
 
+                    if (!useSocks5) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = stringResource(R.string.lan_qr_devices_label),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = colors.textSecondary,
+                                fontSize = 11.sp,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            allSecrets.forEachIndexed { idx, _ ->
+                                val isSel = idx == safeIdx
+                                OutlinedButton(
+                                    onClick = { selectedSecretIdx = idx },
+                                    modifier = Modifier.height(30.dp),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = if (isSel) colors.accent.copy(alpha = 0.18f) else Color.Transparent,
+                                    ),
+                                ) {
+                                    Text(
+                                        text = if (idx == 0) {
+                                            stringResource(R.string.lan_qr_device_primary)
+                                        } else {
+                                            stringResource(R.string.lan_qr_device_extra, idx + 1)
+                                        },
+                                        fontSize = 11.sp,
+                                        color = if (isSel) colors.accent else colors.textPrimary,
+                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                                    )
+                                }
+                            }
+                            if (allSecrets.size < 6) {
+                                OutlinedButton(
+                                    onClick = onAddExtraSecret,
+                                    modifier = Modifier.height(30.dp),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.lan_qr_add_device),
+                                        fontSize = 11.sp,
+                                        color = colors.accent,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     Spacer(Modifier.height(14.dp))
 
                     val link = if (useSocks5) {
                         config.expectedSocks5LinkForHost(lanIp)
                     } else {
-                        config.expectedTgLinkForHost(lanIp)
+                        config.expectedTgLinkForHostAndSecret(lanIp, activeSecret)
                     }
                     val qrBitmap = remember(link) { QrCodeGenerator.generate(link, 512) }
 
@@ -1041,7 +1112,28 @@ internal fun LanQrDialog(
                             onClick = onRefreshIp,
                             shape = RoundedCornerShape(10.dp),
                         ) {
-                            Text("↻", fontSize = 14.sp)
+                            Icon(
+                                painter = painterResource(R.drawable.ic_refresh),
+                                contentDescription = stringResource(R.string.lan_qr_refresh_ip),
+                                tint = colors.accent,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+
+                    if (!useSocks5 && safeIdx > 0) {
+                        Spacer(Modifier.height(6.dp))
+                        TextButton(
+                            onClick = {
+                                onRemoveExtraSecret(activeSecret)
+                                selectedSecretIdx = 0
+                            },
+                        ) {
+                            Text(
+                                text = stringResource(R.string.lan_qr_remove_device),
+                                color = colors.statusRed,
+                                fontSize = 11.sp,
+                            )
                         }
                     }
                 }
@@ -1061,6 +1153,7 @@ internal fun LanQrDialog(
 @Composable
 internal fun FrontingDomainDialog(
     currentValue: String,
+    onOpenSniChecker: () -> Unit,
     onSave: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1109,6 +1202,23 @@ internal fun FrontingDomainDialog(
                     ) {
                         Text(stringResource(R.string.action_clear), fontSize = 11.sp)
                     }
+                }
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        onDismiss()
+                        onOpenSniChecker()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.buttonBackground),
+                ) {
+                    Text(
+                        text = stringResource(R.string.sni_check_btn),
+                        color = colors.accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
         },

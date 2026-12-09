@@ -19,6 +19,7 @@ pub struct StatsSnapshot {
     pub last_route: String,
     pub last_domain: String,
     pub watchdog_recoveries: u64,
+    pub last_rtt_ms: u64,
 }
 
 /// Shared proxy telemetry counters for the active session.
@@ -30,6 +31,7 @@ pub struct ProxyStats {
     started_at_ms: AtomicU64,
     consecutive_ws_failures: AtomicU64,
     watchdog_recoveries: AtomicU64,
+    last_rtt_ms: AtomicU64,
     last_route: StdMutex<String>,
     last_domain: StdMutex<String>,
 }
@@ -71,6 +73,7 @@ impl ProxyStats {
             started_at_ms: AtomicU64::new(0),
             consecutive_ws_failures: AtomicU64::new(0),
             watchdog_recoveries: AtomicU64::new(0),
+            last_rtt_ms: AtomicU64::new(0),
             last_route: StdMutex::new(String::new()),
             last_domain: StdMutex::new(String::new()),
         }
@@ -85,6 +88,7 @@ impl ProxyStats {
         self.started_at_ms.store(now_epoch_ms(), Ordering::Relaxed);
         self.consecutive_ws_failures.store(0, Ordering::Relaxed);
         self.watchdog_recoveries.store(0, Ordering::Relaxed);
+        self.last_rtt_ms.store(0, Ordering::Relaxed);
         if let Ok(mut route) = self.last_route.lock() {
             route.clear();
         }
@@ -140,6 +144,14 @@ impl ProxyStats {
         }
     }
 
+    /// Record the latest measured WebSocket handshake latency in milliseconds.
+    #[inline]
+    pub fn record_rtt_ms(&self, rtt_ms: u64) {
+        if rtt_ms > 0 {
+            self.last_rtt_ms.store(rtt_ms, Ordering::Relaxed);
+        }
+    }
+
     /// Increment consecutive WebSocket failure counter for watchdog tracking.
     #[inline]
     pub fn record_ws_failure(&self) {
@@ -187,6 +199,7 @@ impl ProxyStats {
             last_route,
             last_domain,
             watchdog_recoveries: self.watchdog_recoveries.load(Ordering::Relaxed),
+            last_rtt_ms: self.last_rtt_ms.load(Ordering::Relaxed),
         }
     }
 }

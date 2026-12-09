@@ -18,11 +18,12 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::config::websocket_dc;
 use crate::outbound::OutboundConnector;
 
+use futures_util::stream::FuturesUnordered;
 use futures_util::{SinkExt, StreamExt};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{
@@ -236,6 +237,7 @@ async fn connect_ws_with_path(
     no_tls: bool,
 ) -> WsConnectResult {
     let port = if no_tls { 80 } else { 443 };
+    let handshake_started = Instant::now();
     // ── TCP connection to the configured IP ──────────────────────────────
     let tcp = match outbound.connect(ip, port, timeout).await {
         Ok(s) => s,
@@ -294,6 +296,8 @@ async fn connect_ws_with_path(
             let status = response.status().as_u16();
 
             if status == 101 {
+                crate::stats::STATS
+                    .record_rtt_ms(handshake_started.elapsed().as_millis().max(1) as u64);
                 WsConnectResult::Connected(ws)
             } else if matches!(status, 301 | 302 | 303 | 307 | 308) {
                 WsConnectResult::Redirect(status)
@@ -835,6 +839,95 @@ pub(crate) async fn connect_cf_ws_for_dc_with_outbound_ordered_ip(
     }
 
     (None, None, all_redirects)
+}
+
+/// Race up to 3 Cloudflare domains concurrently and return the fastest winner.
+///
+/// If all raced domains fail and more domains exist beyond the top 3, falls
+/// back sequentially to the remainder.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn connect_cf_ws_race_with_outbound_ip(
+    dc: u32,
+    cf_domains: &[String],
+    is_media: bool,
+    skip_tls_verify: bool,
+    timeout: Duration,
+    outbound: &OutboundConnector,
+    first_domain: usize,
+    cf_no_tls: bool,
+    cf_ip: Option<&str>,
+) -> (Option<TgWsStream>, Option<String>, bool) {
+    let total = cf_domains.len();
+    if total <= 1 {
+        return connect_cf_ws_for_dc_with_outbound_ordered_ip(
+            dc,
+            cf_domains,
+            is_media,
+            skip_tls_verify,
+            timeout,
+            outbound,
+            first_domain,
+            cf_no_tls,
+            cf_ip,
+        )
+        .await;
+    }
+
+    let race_count = total.min(3);
+    let mut raced_domains = Vec::with_capacity(race_count);
+    for i in 0..race_count {
+        raced_domains.push(cf_domains[(first_domain + i) % total].clone());
+    }
+
+    let mut futs = FuturesUnordered::new();
+    for base in raced_domains {
+        let record = format!("kws{dc}.{base}");
+        let cf_ip_owned = cf_ip.map(str::to_string);
+        futs.push(async move {
+            let dial = cf_ip_owned.as_deref().unwrap_or(&record);
+            match connect_cf_ws_with_outbound(
+                dial,
+                &record,
+                skip_tls_verify,
+                timeout,
+                outbound,
+                Some(&base),
+                cf_no_tls,
+            )
+            .await
+            {
+                WsConnectResult::Connected(ws) => Some((ws, record)),
+                _ => None,
+            }
+        });
+    }
+
+    while let Some(res) = futs.next().await {
+        if let Some((ws, record)) = res {
+            debug!("CF race winner DC{}{}: {}", dc, media_tag(is_media), record);
+            return (Some(ws), Some(record), false);
+        }
+    }
+
+    if total > race_count {
+        let remaining: Vec<String> = (race_count..total)
+            .map(|i| cf_domains[(first_domain + i) % total].clone())
+            .collect();
+        return connect_cf_ws_for_dc_with_outbound_ordered_ip(
+            dc,
+            &remaining,
+            is_media,
+            skip_tls_verify,
+            timeout,
+            outbound,
+            0,
+            cf_no_tls,
+            cf_ip,
+        )
+        .await;
+    }
+
+    (None, None, false)
 }
 
 /// Reconnect to a single already-expanded `kws{N}` Cloudflare record.

@@ -401,3 +401,275 @@ pub async fn run_speed_test(
         detail,
     }
 }
+
+/// Popular SNI hostnames commonly allowed through DPI / whitelist filters.
+const POPULAR_SNIS: &[&str] = &[
+    "google.com",
+    "yandex.ru",
+    "vk.com",
+    "ozon.ru",
+    "gosuslugi.ru",
+    "sberbank.ru",
+    "max.ru",
+    "cloudflare.com",
+    "mail.ru",
+    "wildberries.ru",
+];
+
+/// Result of checking a single TLS SNI candidate.
+#[derive(Clone, Debug)]
+pub struct SniProbeEntry {
+    pub host: String,
+    pub ok: bool,
+    pub latency_ms: Option<u64>,
+    pub detail: String,
+}
+
+/// Probe popular (plus any extra) TLS SNI hostnames by completing a real
+/// TCP + TLS handshake to `host:443` concurrently.
+pub async fn probe_snis(
+    outbound: &OutboundConnector,
+    extra_snis: &[String],
+) -> Vec<SniProbeEntry> {
+    let mut seen = HashSet::new();
+    let mut candidates = Vec::new();
+    for raw in extra_snis.iter().map(String::as_str).chain(POPULAR_SNIS.iter().copied()) {
+        let host = raw.trim().to_ascii_lowercase();
+        if !host.is_empty() && seen.insert(host.clone()) {
+            candidates.push(host);
+        }
+    }
+
+    let timeout = Duration::from_millis(3500);
+    let mut results: Vec<SniProbeEntry> = stream::iter(candidates)
+        .map(|host| async move {
+            let start = Instant::now();
+            let tcp = match outbound.connect(&host, 443, timeout).await {
+                Ok(s) => s,
+                Err(e) => {
+                    return SniProbeEntry {
+                        host,
+                        ok: false,
+                        latency_ms: None,
+                        detail: e.reason,
+                    };
+                }
+            };
+            let _ = tcp.set_nodelay(true);
+            let Ok(server_name) = ServerName::try_from(host.clone()) else {
+                return SniProbeEntry {
+                    host,
+                    ok: false,
+                    latency_ms: None,
+                    detail: "invalid hostname".to_string(),
+                };
+            };
+            let connector = TlsConnector::from(tls_client_config(false));
+            match tokio::time::timeout(timeout, connector.connect(server_name, tcp)).await {
+                Ok(Ok(_tls)) => {
+                    let ms = start.elapsed().as_millis().max(1) as u64;
+                    SniProbeEntry {
+                        host,
+                        ok: true,
+                        latency_ms: Some(ms),
+                        detail: format!("{ms}ms TLS OK"),
+                    }
+                }
+                Ok(Err(e)) => SniProbeEntry {
+                    host,
+                    ok: false,
+                    latency_ms: None,
+                    detail: format!("TLS: {e}"),
+                },
+                Err(_) => SniProbeEntry {
+                    host,
+                    ok: false,
+                    latency_ms: None,
+                    detail: "TLS timeout".to_string(),
+                },
+            }
+        })
+        .buffer_unordered(6)
+        .collect()
+        .await;
+
+    results.sort_by(|a, b| match (a.ok, b.ok) {
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        (true, true) => a.latency_ms.cmp(&b.latency_ms),
+        (false, false) => a.host.cmp(&b.host),
+    });
+    results
+}
+
+/// Lightweight single-shot live RTT probe to DC2 via the active route.
+pub async fn probe_live_rtt(config: &Config, outbound: &OutboundConnector) -> Option<u64> {
+    let domain = config
+        .cf_domains
+        .first()
+        .map(String::as_str)
+        .unwrap_or("f1ndle.biz");
+    let record = format!("kws2.{domain}");
+    let start = Instant::now();
+    let ws = connect_cf_record_with_outbound_ip(
+        &record,
+        config.skip_tls_verify,
+        Duration::from_secs(4),
+        outbound,
+        config.cf_no_tls,
+        config.cf_ip(),
+    )
+    .await;
+    if ws.is_some() {
+        let ms = start.elapsed().as_millis().max(1) as u64;
+        crate::stats::STATS.record_rtt_ms(ms);
+        Some(ms)
+    } else {
+        None
+    }
+}
+
+/// Outcome of the 1-tap network Auto-Tune wizard.
+#[derive(Clone, Debug)]
+pub struct AutoTuneReport {
+    pub ok: bool,
+    pub best_domain: String,
+    pub cf_ips_csv: String,
+    pub cf_no_tls: bool,
+    pub best_rtt_ms: u64,
+    pub speed_kbps: u64,
+    pub throttled: bool,
+    pub summary: String,
+}
+
+/// End-to-end 1-tap auto-tune for the user's current network:
+/// 1. Tests top CF domains over both TLS (443) and WS (80).
+/// 2. Scans Clean Cloudflare Anycast IPs against the best domain & transport.
+/// 3. Measures sustained throughput to flag DPI throttling.
+pub async fn run_auto_tune(config: &Config, outbound: &OutboundConnector) -> AutoTuneReport {
+    let mut candidate_domains: Vec<String> = Vec::new();
+    let mut seen = HashSet::new();
+    for d in &config.cf_domains {
+        let clean = d.trim().to_ascii_lowercase();
+        if !clean.is_empty() && seen.insert(clean.clone()) {
+            candidate_domains.push(clean);
+        }
+    }
+    if candidate_domains.is_empty() {
+        candidate_domains.push("f1ndle.biz".to_string());
+    }
+    candidate_domains.truncate(6);
+
+    // Step 1: Test candidate domains on both TLS (443) and plain WS (80) concurrently.
+    let probe_timeout = Duration::from_secs(3);
+    let skip_tls = config.skip_tls_verify;
+    let jobs: Vec<(String, bool)> = candidate_domains
+        .iter()
+        .flat_map(|d| [(d.clone(), false), (d.clone(), true)])
+        .collect();
+
+    let domain_results: Vec<(String, bool, Option<u64>)> = stream::iter(jobs)
+        .map(|(domain, no_tls)| async move {
+            let record = format!("kws2.{domain}");
+            let start = Instant::now();
+            let ws = connect_cf_record_with_outbound_ip(
+                &record,
+                skip_tls,
+                probe_timeout,
+                outbound,
+                no_tls,
+                None,
+            )
+            .await;
+            let ms = ws.map(|_| start.elapsed().as_millis().max(1) as u64);
+            (domain, no_tls, ms)
+        })
+        .buffer_unordered(6)
+        .collect()
+        .await;
+
+    let best_tls = domain_results
+        .iter()
+        .filter(|(_, no_tls, ms)| !*no_tls && ms.is_some())
+        .min_by_key(|(_, _, ms)| ms.unwrap_or(u64::MAX));
+    let best_plain = domain_results
+        .iter()
+        .filter(|(_, no_tls, ms)| *no_tls && ms.is_some())
+        .min_by_key(|(_, _, ms)| ms.unwrap_or(u64::MAX));
+
+    let chosen: Option<(String, bool, u64)> = match (best_tls, best_plain) {
+        (Some((dt, _, mt)), Some((dp, _, mp))) => {
+            let t_ms = mt.unwrap_or(9999);
+            let p_ms = mp.unwrap_or(9999);
+            // Prefer TLS (443) unless port 80 is significantly faster (>120ms better).
+            if t_ms <= p_ms.saturating_add(120) {
+                Some((dt.clone(), false, t_ms))
+            } else {
+                Some((dp.clone(), true, p_ms))
+            }
+        }
+        (Some((dt, _, mt)), None) => Some((dt.clone(), false, mt.unwrap_or(0))),
+        (None, Some((dp, _, mp))) => Some((dp.clone(), true, mp.unwrap_or(0))),
+        (None, None) => None,
+    };
+
+    let (best_domain, chosen_no_tls, mut best_rtt_ms) = match chosen {
+        Some(c) => c,
+        None => {
+            return AutoTuneReport {
+                ok: false,
+                best_domain: String::new(),
+                cf_ips_csv: String::new(),
+                cf_no_tls: true,
+                best_rtt_ms: 0,
+                speed_kbps: 0,
+                throttled: false,
+                summary: "Не удалось найти рабочий CF-домен. Попробуйте включить DoH или другой пресет.".to_string(),
+            };
+        }
+    };
+
+    // Step 2: Scan clean Cloudflare Anycast IPs against the chosen domain & transport.
+    let mut scan_cfg = config.clone();
+    scan_cfg.cf_domains = vec![best_domain.clone()];
+    scan_cfg.cf_no_tls = chosen_no_tls;
+    let remote_ips = fetch_remote_cf_ips("https://ota.f1ndle.biz/api/cf-ips.txt", outbound).await;
+    let scanned = scan_cf_ips(&scan_cfg, outbound, &remote_ips).await;
+    let top_ips: Vec<&CfIpScanEntry> = scanned.iter().filter(|e| e.ok).take(3).collect();
+    let cf_ips_csv = top_ips
+        .iter()
+        .map(|e| e.ip.as_str())
+        .collect::<Vec<_>>()
+        .join(",");
+    if let Some(fastest_ip) = top_ips.first().and_then(|e| e.latency_ms) {
+        best_rtt_ms = fastest_ip;
+    }
+
+    // Step 3: Measure throughput using the winning Clean IP + domain.
+    if !cf_ips_csv.is_empty() {
+        scan_cfg.cf_ip = Some(cf_ips_csv.clone());
+    }
+    let speed = run_speed_test(&scan_cfg, outbound).await;
+
+    let transport_label = if chosen_no_tls { "WS (порт 80)" } else { "TLS (порт 443)" };
+    let pool_info = if top_ips.is_empty() {
+        "авто-DNS".to_string()
+    } else {
+        format!("пул из {} чистых IP ({})", top_ips.len(), top_ips[0].ip)
+    };
+    let summary = format!(
+        "Домен {best_domain}, {transport_label}, {pool_info}, пинг {best_rtt_ms} мс, скорость ~{} КБ/с",
+        speed.speed_kbps
+    );
+
+    AutoTuneReport {
+        ok: true,
+        best_domain,
+        cf_ips_csv,
+        cf_no_tls: chosen_no_tls,
+        best_rtt_ms,
+        speed_kbps: speed.speed_kbps,
+        throttled: speed.throttled,
+        summary,
+    }
+}

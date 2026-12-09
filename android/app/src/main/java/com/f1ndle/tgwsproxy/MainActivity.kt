@@ -45,7 +45,10 @@ class MainActivity : ComponentActivity() {
 
             val config by viewModel.config.collectAsStateWithLifecycle()
 
-            TgWsTheme(themeMode = config.themeMode) {
+            TgWsTheme(
+                themeMode = config.themeMode,
+                accentColor = config.accentColor,
+            ) {
                 ProxyScreen(viewModel, updateViewModel)
                 UpdateDialogs(updateViewModel)
             }

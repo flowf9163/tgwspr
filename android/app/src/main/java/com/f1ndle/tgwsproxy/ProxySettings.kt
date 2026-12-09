@@ -48,7 +48,17 @@ data class ProxyConfigData(
     val preconnectEnabled: Boolean = true,
     val preferIpv6: Boolean = false,
     val tlsFragEnabled: Boolean = false,
+    val cfRaceEnabled: Boolean = false,
     val compactMode: Boolean = false,
+    val accentColor: String = "blue",
+    val autoPauseOnVpn: Boolean = false,
+    val extraSecrets: String = "",
+    val wsConnectTimeout: Int = 10,
+    val cfConnectTimeout: Int = 10,
+    val cfFailCooldown: Int = 60,
+    val poolMaxAge: Int = 55,
+    val maxConnections: Int = 0,
+    val skipTlsVerify: Boolean = false,
     val updateChannel: String = "stable",
     val activeProfileName: String = "",
 ) {
@@ -94,9 +104,15 @@ data class ProxyConfigData(
             parts.add("--no-tcp-fallback")
         }
 
-        if (secret.isNotBlank()) {
+        val allSecrets = buildList {
+            if (secret.isNotBlank()) add(secret.trim())
+            extraSecretsList().forEach { extra ->
+                if (extra != secret.trim()) add(extra)
+            }
+        }
+        if (allSecrets.isNotEmpty()) {
             parts.add("--secret")
-            parts.add(quoteIfNeeded(secret))
+            parts.add(quoteIfNeeded(allSecrets.joinToString(",")))
         }
 
         if (faketlsDomain.isNotBlank()) {
@@ -179,6 +195,39 @@ data class ProxyConfigData(
             parts.add("--tls-frag")
         }
 
+        if (cfRaceEnabled) {
+            parts.add("--cf-race")
+        }
+
+        if (wsConnectTimeout != 10) {
+            parts.add("--ws-connect-timeout")
+            parts.add(wsConnectTimeout.coerceIn(2, 30).toString())
+        }
+
+        if (cfConnectTimeout != 10) {
+            parts.add("--cf-connect-timeout")
+            parts.add(cfConnectTimeout.coerceIn(2, 30).toString())
+        }
+
+        if (cfFailCooldown != 60) {
+            parts.add("--cf-fail-cooldown")
+            parts.add(cfFailCooldown.coerceIn(5, 600).toString())
+        }
+
+        if (poolMaxAge != 55) {
+            parts.add("--pool-max-age")
+            parts.add(poolMaxAge.coerceIn(10, 300).toString())
+        }
+
+        if (maxConnections > 0) {
+            parts.add("--max-connections")
+            parts.add(maxConnections.coerceIn(16, 2048).toString())
+        }
+
+        if (skipTlsVerify) {
+            parts.add("--danger-accept-invalid-certs")
+        }
+
         if (quiet) {
             parts.add("--quiet")
         }
@@ -186,18 +235,27 @@ data class ProxyConfigData(
         return parts.joinToString(" ")
     }
 
-    fun expectedTgLinkForHost(host: String): String {
+    fun extraSecretsList(): List<String> =
+        extraSecrets.split(',', ' ', '\n')
+            .map { it.trim().lowercase() }
+            .filter { it.length >= 32 && it.all { ch -> ch in '0'..'9' || ch in 'a'..'f' } }
+            .distinct()
+
+    fun expectedTgLinkForHostAndSecret(host: String, targetSecret: String): String {
         val linkSecret = if (faketlsDomain.isNotBlank()) {
             val domainHex = faketlsDomain.trim().toByteArray(Charsets.UTF_8).joinToString("") { "%02x".format(it) }
-            val cleanSecret = secret.removePrefix("dd").removePrefix("ee")
+            val cleanSecret = targetSecret.removePrefix("dd").removePrefix("ee")
             "ee$cleanSecret$domainHex"
-        } else if (secret.startsWith("dd") || secret.startsWith("ee")) {
-            secret
+        } else if (targetSecret.startsWith("dd") || targetSecret.startsWith("ee")) {
+            targetSecret
         } else {
-            "dd$secret"
+            "dd$targetSecret"
         }
         return "tg://proxy?server=$host&port=$port&secret=$linkSecret"
     }
+
+    fun expectedTgLinkForHost(host: String): String =
+        expectedTgLinkForHostAndSecret(host, secret)
 
     fun expectedSocks5LinkForHost(host: String): String =
         "tg://socks?server=$host&port=$port"
@@ -325,7 +383,17 @@ class ProxySettingsRepository(context: Context) {
             preconnectEnabled = prefs.getBoolean(KEY_PRECONNECT, true),
             preferIpv6 = prefs.getBoolean(KEY_PREFER_IPV6, false),
             tlsFragEnabled = prefs.getBoolean(KEY_TLS_FRAG, false),
+            cfRaceEnabled = prefs.getBoolean(KEY_CF_RACE, false),
             compactMode = prefs.getBoolean(KEY_COMPACT_MODE, false),
+            accentColor = prefs.getString(KEY_ACCENT_COLOR, "blue") ?: "blue",
+            autoPauseOnVpn = prefs.getBoolean(KEY_AUTO_PAUSE_VPN, false),
+            extraSecrets = prefs.getString(KEY_EXTRA_SECRETS, "") ?: "",
+            wsConnectTimeout = prefs.getInt(KEY_WS_TIMEOUT, 10),
+            cfConnectTimeout = prefs.getInt(KEY_CF_TIMEOUT, 10),
+            cfFailCooldown = prefs.getInt(KEY_CF_COOLDOWN, 60),
+            poolMaxAge = prefs.getInt(KEY_POOL_MAX_AGE, 55),
+            maxConnections = prefs.getInt(KEY_MAX_CONNECTIONS, 0),
+            skipTlsVerify = prefs.getBoolean(KEY_SKIP_TLS_VERIFY, false),
             updateChannel = prefs.getString(KEY_UPDATE_CHANNEL, "stable") ?: "stable",
             activeProfileName = prefs.getString(KEY_ACTIVE_PROFILE, "") ?: "",
         )
@@ -557,6 +625,57 @@ class ProxySettingsRepository(context: Context) {
         _config.value = _config.value.copy(compactMode = value)
     }
 
+    fun updateCfRaceEnabled(value: Boolean) {
+        prefs.edit { putBoolean(KEY_CF_RACE, value) }
+        _config.value = _config.value.copy(cfRaceEnabled = value)
+    }
+
+    fun updateAccentColor(value: String) {
+        prefs.edit { putString(KEY_ACCENT_COLOR, value) }
+        _config.value = _config.value.copy(accentColor = value)
+    }
+
+    fun updateAutoPauseOnVpn(value: Boolean) {
+        prefs.edit { putBoolean(KEY_AUTO_PAUSE_VPN, value) }
+        _config.value = _config.value.copy(autoPauseOnVpn = value)
+    }
+
+    fun updateExtraSecrets(value: String) {
+        prefs.edit { putString(KEY_EXTRA_SECRETS, value) }
+        _config.value = _config.value.copy(extraSecrets = value)
+    }
+
+    fun updateCoreTuning(
+        wsTimeout: Int,
+        cfTimeout: Int,
+        cfCooldown: Int,
+        poolMaxAge: Int,
+        maxConns: Int,
+        skipTlsVerify: Boolean,
+    ) {
+        val ws = wsTimeout.coerceIn(2, 30)
+        val cf = cfTimeout.coerceIn(2, 30)
+        val cd = cfCooldown.coerceIn(5, 600)
+        val age = poolMaxAge.coerceIn(10, 300)
+        val mc = maxConns.coerceIn(0, 2048)
+        prefs.edit {
+            putInt(KEY_WS_TIMEOUT, ws)
+            putInt(KEY_CF_TIMEOUT, cf)
+            putInt(KEY_CF_COOLDOWN, cd)
+            putInt(KEY_POOL_MAX_AGE, age)
+            putInt(KEY_MAX_CONNECTIONS, mc)
+            putBoolean(KEY_SKIP_TLS_VERIFY, skipTlsVerify)
+        }
+        _config.value = _config.value.copy(
+            wsConnectTimeout = ws,
+            cfConnectTimeout = cf,
+            cfFailCooldown = cd,
+            poolMaxAge = age,
+            maxConnections = mc,
+            skipTlsVerify = skipTlsVerify,
+        )
+    }
+
     fun updateUpdateChannel(value: String) {
         val safe = if (value == "beta") "beta" else "stable"
         prefs.edit { putString(KEY_UPDATE_CHANNEL, safe) }
@@ -686,7 +805,15 @@ class ProxySettingsRepository(context: Context) {
             putBoolean(KEY_PRECONNECT, defaults.preconnectEnabled)
             putBoolean(KEY_PREFER_IPV6, defaults.preferIpv6)
             putBoolean(KEY_TLS_FRAG, defaults.tlsFragEnabled)
+            putBoolean(KEY_CF_RACE, defaults.cfRaceEnabled)
             putBoolean(KEY_COMPACT_MODE, defaults.compactMode)
+            putBoolean(KEY_AUTO_PAUSE_VPN, defaults.autoPauseOnVpn)
+            putInt(KEY_WS_TIMEOUT, defaults.wsConnectTimeout)
+            putInt(KEY_CF_TIMEOUT, defaults.cfConnectTimeout)
+            putInt(KEY_CF_COOLDOWN, defaults.cfFailCooldown)
+            putInt(KEY_POOL_MAX_AGE, defaults.poolMaxAge)
+            putInt(KEY_MAX_CONNECTIONS, defaults.maxConnections)
+            putBoolean(KEY_SKIP_TLS_VERIFY, defaults.skipTlsVerify)
             putString(KEY_ACTIVE_PROFILE, "")
         }
         _config.value = defaults
@@ -729,9 +856,24 @@ class ProxySettingsRepository(context: Context) {
         const val KEY_PRECONNECT = "preconnect_enabled"
         const val KEY_PREFER_IPV6 = "prefer_ipv6"
         const val KEY_TLS_FRAG = "tls_frag_enabled"
+        const val KEY_CF_RACE = "cf_race_enabled"
         const val KEY_COMPACT_MODE = "compact_mode"
+        const val KEY_ACCENT_COLOR = "accent_color"
+        const val KEY_AUTO_PAUSE_VPN = "auto_pause_on_vpn"
+        const val KEY_EXTRA_SECRETS = "extra_lan_secrets"
+        const val KEY_WS_TIMEOUT = "ws_connect_timeout"
+        const val KEY_CF_TIMEOUT = "cf_connect_timeout"
+        const val KEY_CF_COOLDOWN = "cf_fail_cooldown"
+        const val KEY_POOL_MAX_AGE = "pool_max_age"
+        const val KEY_MAX_CONNECTIONS = "max_connections"
+        const val KEY_SKIP_TLS_VERIFY = "skip_tls_verify"
         const val KEY_UPDATE_CHANNEL = "update_channel"
         const val KEY_ACTIVE_PROFILE = "active_profile_name"
+
+        fun isAutoPauseOnVpnEnabled(context: Context): Boolean {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            return prefs.getBoolean(KEY_AUTO_PAUSE_VPN, false)
+        }
 
         fun getUpdateChannel(context: Context): String {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

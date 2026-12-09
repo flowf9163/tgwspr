@@ -382,6 +382,11 @@ pub struct Config {
     #[arg(long = "tls-frag", env = "TG_TLS_FRAG")]
     pub tls_frag: bool,
 
+    /// Race up to 3 Cloudflare proxy domains concurrently on connect and pick
+    /// whichever answers first.
+    #[arg(long = "cf-race", env = "TG_CF_RACE")]
+    pub cf_race: bool,
+
     // ── Timeout / cooldown knobs ─────────────────────────────────────────
     /// WebSocket connection timeout in seconds (normal path).
     #[arg(
@@ -867,12 +872,26 @@ impl Config {
         }
     }
 
-    /// Clean Cloudflare Anycast IP override, trimmed (None if blank).
+    /// Clean Cloudflare Anycast IP override, trimmed (first IP if a pool list).
     pub fn cf_ip(&self) -> Option<&str> {
         self.cf_ip
             .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .and_then(|s| s.split([',', ' ', '\n', '\t']).map(str::trim).find(|p| !p.is_empty()))
+    }
+
+    /// Full pool of Clean Cloudflare Anycast IPs parsed from `--cf-ip`
+    /// (supports single IP or comma-separated list for auto-rotation).
+    pub fn cf_ips(&self) -> Vec<String> {
+        self.cf_ip
+            .as_deref()
+            .map(|raw| {
+                raw.split([',', ' ', '\n', '\t'])
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// Build the outbound connector from CLI/env settings (including DoH if set).

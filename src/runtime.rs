@@ -1,11 +1,10 @@
 //! Shared per-process runtime state.
 //!
-//! Holds what every connection needs but nothing owns: the outbound connector
-//! and the domain-fronting fallback's sticky window.  The DC lookups are
-//! stateless pass-throughs to `config`, kept as methods so call sites can take
-//! everything they need from one place.
+//! Holds what every connection needs but nothing owns: the outbound connector,
+//! the domain-fronting fallback's sticky window, and the rotating Clean CF IP pool.
 
 use std::sync::Mutex as StdMutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::config::{default_dc_ip, websocket_dc};
@@ -25,8 +24,10 @@ pub struct Runtime {
     /// in `proxy.rs`, which only that module's own fallback logic needs),
     /// which is why this lives on `Runtime` instead of a `proxy.rs` static.
     fronting_until: StdMutex<Option<Instant>>,
-    /// Optional Clean Cloudflare Anycast IP override (`--cf-ip`).
-    cf_ip: Option<String>,
+    /// Clean Cloudflare Anycast IP pool (`--cf-ip ip1,ip2,...`).
+    cf_ips: Vec<String>,
+    /// Current active index into `cf_ips`, rotated on failure/watchdog.
+    cf_ip_cursor: AtomicUsize,
 }
 
 impl Runtime {
@@ -36,19 +37,58 @@ impl Runtime {
             fronting_domain: None,
             fronting_cooldown: DEFAULT_FRONTING_COOLDOWN,
             fronting_until: StdMutex::new(None),
-            cf_ip: None,
+            cf_ips: Vec::new(),
+            cf_ip_cursor: AtomicUsize::new(0),
         }
     }
 
-    /// Configure the optional Clean Cloudflare Anycast IP override.
+    /// Configure a single or comma-separated Clean Cloudflare Anycast IP override.
     pub fn with_cf_ip(mut self, cf_ip: Option<String>) -> Self {
-        self.cf_ip = cf_ip;
+        self.cf_ips = cf_ip
+            .map(|raw| {
+                raw.split([',', ' ', '\n', '\t'])
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.cf_ip_cursor.store(0, Ordering::Relaxed);
         self
     }
 
-    /// The configured Clean Cloudflare IP, if any.
+    /// Configure a pool of Clean Cloudflare Anycast IPs for automatic rotation.
+    pub fn with_cf_ips(mut self, cf_ips: Vec<String>) -> Self {
+        self.cf_ips = cf_ips
+            .into_iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        self.cf_ip_cursor.store(0, Ordering::Relaxed);
+        self
+    }
+
+    /// The currently active Clean Cloudflare IP, if any.
     pub fn cf_ip(&self) -> Option<&str> {
-        self.cf_ip.as_deref()
+        if self.cf_ips.is_empty() {
+            return None;
+        }
+        let idx = self.cf_ip_cursor.load(Ordering::Relaxed) % self.cf_ips.len();
+        self.cf_ips.get(idx).map(String::as_str)
+    }
+
+    /// All configured Clean Cloudflare IPs.
+    pub fn cf_ips(&self) -> &[String] {
+        &self.cf_ips
+    }
+
+    /// Advance to the next Clean Cloudflare IP in the pool (when >= 2 IPs are configured).
+    pub fn rotate_cf_ip(&self) -> Option<&str> {
+        if self.cf_ips.len() <= 1 {
+            return self.cf_ip();
+        }
+        let next = self.cf_ip_cursor.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+        self.cf_ips.get(next % self.cf_ips.len()).map(String::as_str)
     }
 
     /// Configure the domain-fronting fallback. `domain: None` keeps it disabled.

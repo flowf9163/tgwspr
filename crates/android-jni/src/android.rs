@@ -13,7 +13,7 @@ use std::time::Duration;
 use jni::objects::{Global, JClass, JObject, JString, JValue, JValueOwned};
 use jni::signature::MethodSignature;
 use jni::strings::JNIString;
-use jni::sys::{JNI_FALSE, JNI_TRUE, JNI_VERSION_1_6, jboolean, jstring};
+use jni::sys::{JNI_FALSE, JNI_TRUE, JNI_VERSION_1_6, jboolean, jlong, jstring};
 use jni::{EnvUnowned, Outcome, jni_sig};
 use tokio::sync::{Notify, watch};
 use tracing_subscriber::layer::SubscriberExt as _;
@@ -195,7 +195,7 @@ pub extern "system" fn Java_com_f1ndle_tgwsproxy_NativeProxy_nativeGetStats<'cal
             let clean_route = snap.last_route.replace(['|', '\n', '\r'], " ");
             let clean_domain = snap.last_domain.replace(['|', '\n', '\r'], " ");
             let payload = format!(
-                "{}|{}|{}|{}|{}|{}|{}|{}",
+                "{}|{}|{}|{}|{}|{}|{}|{}|{}",
                 snap.bytes_up,
                 snap.bytes_down,
                 snap.active_connections,
@@ -204,6 +204,7 @@ pub extern "system" fn Java_com_f1ndle_tgwsproxy_NativeProxy_nativeGetStats<'cal
                 clean_route,
                 clean_domain,
                 snap.watchdog_recoveries,
+                snap.last_rtt_ms,
             );
             throw_string(env, &payload)
         })
@@ -294,6 +295,82 @@ pub extern "system" fn Java_com_f1ndle_tgwsproxy_NativeProxy_nativeRunSpeedTest<
                 }
             };
             let result = run_speed_test_tsv(&args_str);
+            throw_string(env, &result)
+        })
+        .into_outcome()
+        .into_value()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_f1ndle_tgwsproxy_NativeProxy_nativeProbeRtt<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    class: JClass<'caller>,
+    args: JString<'caller>,
+) -> jlong {
+    unowned_env
+        .with_env(|env| -> jni::errors::Result<jlong> {
+            cache_native_class(env, &class);
+            let args_str: String = match args.try_to_string(env) {
+                Ok(s) => s,
+                Err(_) => {
+                    env.exception_clear();
+                    return Ok(0);
+                }
+            };
+            Ok(run_probe_rtt(&args_str) as jlong)
+        })
+        .into_outcome()
+        .into_value()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_f1ndle_tgwsproxy_NativeProxy_nativeProbeSnis<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    class: JClass<'caller>,
+    args: JString<'caller>,
+    extra_snis: JString<'caller>,
+) -> jstring {
+    unowned_env
+        .with_env(|env| -> jni::errors::Result<jstring> {
+            cache_native_class(env, &class);
+            let args_str: String = match args.try_to_string(env) {
+                Ok(s) => s,
+                Err(_) => {
+                    env.exception_clear();
+                    String::new()
+                }
+            };
+            let extra_str: String = match extra_snis.try_to_string(env) {
+                Ok(s) => s,
+                Err(_) => {
+                    env.exception_clear();
+                    String::new()
+                }
+            };
+            let result = run_probe_snis_tsv(&args_str, &extra_str);
+            throw_string(env, &result)
+        })
+        .into_outcome()
+        .into_value()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_f1ndle_tgwsproxy_NativeProxy_nativeAutoTune<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    class: JClass<'caller>,
+    args: JString<'caller>,
+) -> jstring {
+    unowned_env
+        .with_env(|env| -> jni::errors::Result<jstring> {
+            cache_native_class(env, &class);
+            let args_str: String = match args.try_to_string(env) {
+                Ok(s) => s,
+                Err(e) => {
+                    env.exception_clear();
+                    return throw_string(env, &format!("0\t\t\t1\t0\t0\t0\tinvalid arguments: {e}"));
+                }
+            };
+            let result = run_auto_tune_tsv(&args_str);
             throw_string(env, &result)
         })
         .into_outcome()
@@ -674,6 +751,131 @@ fn run_speed_test_tsv(args: &str) -> String {
     format!(
         "{}\t{}\t{}\t{}\t{}\t{}",
         ok_flag, res.rtt_ms, res.speed_kbps, res.bytes_downloaded, throttled_flag, detail
+    )
+}
+
+fn run_probe_rtt(args: &str) -> u64 {
+    let mut config = match Config::try_from_cli_line(args) {
+        Ok(cfg) => cfg,
+        Err(_) => return 0,
+    };
+    server::install_crypto_provider();
+    let outbound = match config.outbound_connector() {
+        Ok(o) => o,
+        Err(_) => return 0,
+    };
+    let rt = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(_) => return 0,
+    };
+    rt.block_on(async move {
+        if config.cf_domains.is_empty()
+            && let Some(ref domains_url) = config.domains_url
+        {
+            let remote = default_domains::fetch_remote_domains_with_outbound(domains_url, &outbound).await;
+            for d in remote {
+                if !config.cf_domains.contains(&d) {
+                    config.cf_domains.push(d);
+                }
+            }
+        }
+        scanner::probe_live_rtt(&config, &outbound).await.unwrap_or(0)
+    })
+}
+
+fn run_probe_snis_tsv(args: &str, extra_snis: &str) -> String {
+    server::install_crypto_provider();
+    let outbound = Config::try_from_cli_line(args)
+        .ok()
+        .and_then(|c| c.outbound_connector().ok())
+        .unwrap_or_else(tg_ws_proxy_rs::outbound::OutboundConnector::direct);
+    let rt = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(_) => return String::new(),
+    };
+    let extras: Vec<String> = extra_snis
+        .split([',', ' ', '\n', '\t'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .collect();
+    let entries = rt.block_on(async move { scanner::probe_snis(&outbound, &extras).await });
+    let mut out = String::new();
+    for entry in entries {
+        let host = entry.host.replace(['\t', '\n', '\r'], " ");
+        let detail = entry.detail.replace(['\t', '\n', '\r'], " ");
+        let ok_flag = if entry.ok { 1 } else { 0 };
+        let latency = entry.latency_ms.unwrap_or(0);
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(&format!("{host}\t{ok_flag}\t{latency}\t{detail}"));
+    }
+    out
+}
+
+fn run_auto_tune_tsv(args: &str) -> String {
+    let mut config = match Config::try_from_cli_line(args) {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            let clean = e.replace(['\t', '\n', '\r'], " ");
+            return format!("0\t\t\t1\t0\t0\t0\t{clean}");
+        }
+    };
+    server::install_crypto_provider();
+    ws_client::set_tls_fragmentation(config.tls_frag);
+    let outbound = match config.outbound_connector() {
+        Ok(o) => o,
+        Err(e) => {
+            let clean = e.replace(['\t', '\n', '\r'], " ");
+            return format!("0\t\t\t1\t0\t0\t0\t{clean}");
+        }
+    };
+    let rt = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => {
+            let clean = format!("{e}").replace(['\t', '\n', '\r'], " ");
+            return format!("0\t\t\t1\t0\t0\t0\t{clean}");
+        }
+    };
+    let res = rt.block_on(async move {
+        if let Some(ref domains_url) = config.domains_url {
+            let remote = default_domains::fetch_remote_domains_with_outbound(domains_url, &outbound).await;
+            for d in remote {
+                if !config.cf_domains.contains(&d) {
+                    config.cf_domains.push(d);
+                }
+            }
+        }
+        if config.default_domains {
+            let fetched = default_domains::fetch_default_domains_with_outbound(&outbound).await;
+            for d in fetched {
+                if !config.cf_domains.contains(&d) {
+                    config.cf_domains.push(d);
+                }
+            }
+        }
+        scanner::run_auto_tune(&config, &outbound).await
+    });
+
+    let ok_flag = if res.ok { 1 } else { 0 };
+    let no_tls_flag = if res.cf_no_tls { 1 } else { 0 };
+    let throttled_flag = if res.throttled { 1 } else { 0 };
+    let domain = res.best_domain.replace(['\t', '\n', '\r'], " ");
+    let ips = res.cf_ips_csv.replace(['\t', '\n', '\r'], " ");
+    let summary = res.summary.replace(['\t', '\n', '\r'], " ");
+    format!(
+        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        ok_flag, domain, ips, no_tls_flag, res.best_rtt_ms, res.speed_kbps, throttled_flag, summary
     )
 }
 

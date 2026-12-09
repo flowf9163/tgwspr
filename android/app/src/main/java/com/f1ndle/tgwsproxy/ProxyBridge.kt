@@ -23,6 +23,7 @@ data class ProxyStatsData(
     val speedUpBps: Long = 0L,
     val speedDownBps: Long = 0L,
     val watchdogRecoveries: Long = 0L,
+    val lastRttMs: Long = 0L,
 )
 
 /**
@@ -59,6 +60,19 @@ object ProxyBridge {
 
     private val _speedHistory = MutableStateFlow<List<SpeedSample>>(emptyList())
     val speedHistory: StateFlow<List<SpeedSample>> = _speedHistory.asStateFlow()
+
+    private val _pausedByVpn = MutableStateFlow(false)
+    val pausedByVpn: StateFlow<Boolean> = _pausedByVpn.asStateFlow()
+
+    fun setPausedByVpn(paused: Boolean) {
+        _pausedByVpn.value = paused
+    }
+
+    fun updateLiveRtt(rttMs: Long) {
+        if (rttMs > 0L) {
+            _stats.value = _stats.value.copy(lastRttMs = rttMs)
+        }
+    }
 
     private val _configVersion = MutableStateFlow(0L)
     val configVersion: StateFlow<Long> = _configVersion.asStateFlow()
@@ -103,6 +117,7 @@ object ProxyBridge {
         val route = parts[5].trim()
         val domain = parts[6].trim()
         val watchdogRecoveries = if (parts.size >= 8) parts[7].toLongOrNull() ?: 0L else 0L
+        val lastRttMs = if (parts.size >= 9) parts[8].toLongOrNull() ?: 0L else 0L
 
         val prev = _stats.value
         val dtMs = if (lastStatsSampleAtMs > 0L) (nowMs - lastStatsSampleAtMs).coerceAtLeast(1L) else 0L
@@ -129,6 +144,7 @@ object ProxyBridge {
             speedUpBps = speedUp,
             speedDownBps = speedDown,
             watchdogRecoveries = watchdogRecoveries,
+            lastRttMs = lastRttMs,
         )
         val updatedHistory = (_speedHistory.value + SpeedSample(downBps = speedDown, upBps = speedUp))
             .takeLast(MAX_SPEED_SAMPLES)

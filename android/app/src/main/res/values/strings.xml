@@ -422,4 +422,74 @@
     <string name="update_channel_beta">Beta (тестовый)</string>
     <string name="update_channel_beta_desc">Ранние сборки и новые функции (app-beta.json)</string>
     <string name="update_channel_dialog_title">Канал обновлений</string>
+
+    <!-- Wave 4: Гонка доменов, Пул IP, Автонастройка, VPN пауза, Акценты, Поиск, Инженерные, SNI, LAN мульти-секреты -->
+    <string name="notification_action_open_tg">Открыть TG</string>
+    <string name="status_paused_vpn">Пауза (системный VPN)</string>
+    <string name="setting_cf_race_title">Гонка доменов (Domain Racing)</string>
+    <string name="setting_cf_race_desc">Параллельный запрос к 3 доменам сразу — побеждает самый быстрый</string>
+    <string name="setting_auto_pause_vpn_title">Авто-пауза при системном VPN</string>
+    <string name="setting_auto_pause_vpn_desc">Ставить прокси на паузу, когда активен VPN, и возобновлять после</string>
+    <string name="setting_autotune_title">Автонастройка под мою сеть</string>
+    <string name="setting_autotune_desc">Подберёт лучший домен, порт 443/80 и пул из 3 чистых CF IP в 1 тап</string>
+    <string name="autotune_home_btn">Автонастройка под мою сеть (1 тап)</string>
+    <string name="autotune_dialog_title">Автонастройка сети</string>
+    <string name="autotune_running">Тестирую домены (443/80), ищу чистые CF IP и замеряю скорость…</string>
+    <string name="autotune_intro">Автоматический подбор лучших параметров под текущего оператора.</string>
+    <string name="autotune_found_title">Оптимальная конфигурация найдена</string>
+    <string name="autotune_label_domain">Домен</string>
+    <string name="autotune_label_transport">Транспорт</string>
+    <string name="autotune_label_cf_pool">Чистые CF IP</string>
+    <string name="autotune_label_rtt">Пинг WS</string>
+    <string name="autotune_label_speed">Скорость</string>
+    <string name="autotune_apply_btn">Применить конфиг</string>
+    <string name="autotune_applied">Оптимальный конфиг применён</string>
+    <string name="autotune_applied_restarting">Конфиг применён · перезапуск прокси…</string>
+
+    <string name="cf_scanner_apply_pool">Применить ТОП-3 (авто-ротация)</string>
+    <string name="cf_scanner_pool_applied">Применён пул из %1$d чистых CF IP (авто-ротация)</string>
+
+    <string name="setting_sni_checker_title">Проверка доступных SNI</string>
+    <string name="setting_sni_checker_desc">Проверить TLS-доступность популярных белых SNI у оператора</string>
+    <string name="sni_dialog_title">Проверка белых SNI</string>
+    <string name="sni_probing">Проверяю TLS-рукопожатия к популярным SNI…</string>
+    <string name="sni_empty">Нет результатов проверки SNI</string>
+    <string name="sni_summary">Доступно SNI: %1$d из %2$d</string>
+    <string name="sni_applied_hint">Применён SNI: %1$s</string>
+    <string name="sni_check_btn">Проверить доступные SNI</string>
+
+    <string name="setting_core_tuning_title">Тонкая настройка ядра</string>
+    <string name="setting_core_tuning_desc">Таймауты WS/CF, кулдауны, время жизни пула и лимит соединений</string>
+    <string name="core_tuning_dialog_title">Инженерные параметры ядра</string>
+    <string name="core_tuning_dialog_hint">Уменьшение таймаутов до 3–5 с ускоряет переподключение в плохом 3G/лифте:</string>
+    <string name="core_tuning_ws_timeout">Таймаут WS-подключения (сек, 2–30)</string>
+    <string name="core_tuning_cf_timeout">Таймаут Cloudflare (сек, 2–30)</string>
+    <string name="core_tuning_cf_cooldown">Кулдаун сбоя CF (сек, 5–600)</string>
+    <string name="core_tuning_pool_age">Макс. возраст сокета в пуле (сек, 10–300)</string>
+    <string name="core_tuning_max_conns">Макс. соединений (пусто = авто)</string>
+    <string name="core_tuning_skip_tls">Пропускать проверку TLS-сертификатов</string>
+    <string name="core_tuning_skip_tls_desc">Флаг --danger-accept-invalid-certs (только для отладки)</string>
+    <string name="core_tuning_reset_btn">Сбросить на стандартные</string>
+
+    <string name="setting_accent_title">Акцентный цвет</string>
+    <string name="accent_dialog_title">Акцентный цвет</string>
+    <string name="accent_blue">Telegram Blue</string>
+    <string name="accent_emerald">Изумруд</string>
+    <string name="accent_purple">Фиолет</string>
+    <string name="accent_amber">Янтарь</string>
+    <string name="accent_graphite">Графит</string>
+    <string name="accent_dynamic">Material You (обои)</string>
+
+    <string name="settings_search_placeholder">Поиск по настройкам…</string>
+    <string name="settings_search_empty">Ничего не найдено по запросу</string>
+    <string name="logs_filter_all">Все</string>
+    <string name="logs_filter_errors">Ошибки</string>
+    <string name="logs_filter_network">Сеть</string>
+    <string name="logs_search_placeholder">Фильтр логов…</string>
+    <string name="lan_qr_devices_label">Устройства LAN (отдельный секрет)</string>
+    <string name="lan_qr_device_primary">Основной</string>
+    <string name="lan_qr_device_extra">Устр. %1$d</string>
+    <string name="lan_qr_add_device">+ Устройство</string>
+    <string name="lan_qr_remove_device">Удалить секрет этого устройства</string>
+    <string name="rtt_ping_btn">Пинг</string>
 </resources>

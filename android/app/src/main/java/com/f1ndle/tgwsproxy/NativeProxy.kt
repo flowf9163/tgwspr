@@ -50,6 +50,15 @@ object NativeProxy {
     external fun nativeRunSpeedTest(args: String): String?
 
     @JvmStatic
+    external fun nativeProbeRtt(args: String): Long
+
+    @JvmStatic
+    external fun nativeProbeSnis(args: String, extraSnis: String): String?
+
+    @JvmStatic
+    external fun nativeAutoTune(args: String): String?
+
+    @JvmStatic
     fun onNativeLog(line: String) {
         ProxyBridge.onLog(line)
     }

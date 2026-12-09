@@ -58,7 +58,8 @@ use crate::runtime::Runtime;
 use crate::splitter::MsgSplitter;
 use crate::ws_client::{
     TgWsStream, WsAttempt, connect_cf_worker_ws_for_dc_with_outbound_ip,
-    connect_cf_ws_for_dc_with_outbound_ordered_ip, connect_ws_for_dc_with_outbound, media_tag,
+    connect_cf_ws_for_dc_with_outbound_ordered_ip, connect_cf_ws_race_with_outbound_ip,
+    connect_ws_for_dc_with_outbound, media_tag,
 };
 
 type TcpReader = OwnedReadHalf;
@@ -1070,18 +1071,34 @@ impl Route<'_> {
             self.label, self.dc, self.media, reason, self.config.cf_domains
         );
 
-        let (ws, domain, _all_redirects) = connect_cf_ws_for_dc_with_outbound_ordered_ip(
-            self.dc,
-            &self.config.cf_domains,
-            self.is_media,
-            self.config.skip_tls_verify,
-            self.timeouts.cf_connect,
-            self.runtime.outbound(),
-            first_domain,
-            self.config.cf_no_tls,
-            self.runtime.cf_ip(),
-        )
-        .await;
+        let (ws, domain, _all_redirects) =
+            if self.config.cf_race && self.config.cf_domains.len() > 1 {
+                connect_cf_ws_race_with_outbound_ip(
+                    self.dc,
+                    &self.config.cf_domains,
+                    self.is_media,
+                    self.config.skip_tls_verify,
+                    self.timeouts.cf_connect,
+                    self.runtime.outbound(),
+                    first_domain,
+                    self.config.cf_no_tls,
+                    self.runtime.cf_ip(),
+                )
+                .await
+            } else {
+                connect_cf_ws_for_dc_with_outbound_ordered_ip(
+                    self.dc,
+                    &self.config.cf_domains,
+                    self.is_media,
+                    self.config.skip_tls_verify,
+                    self.timeouts.cf_connect,
+                    self.runtime.outbound(),
+                    first_domain,
+                    self.config.cf_no_tls,
+                    self.runtime.cf_ip(),
+                )
+                .await
+            };
 
         if ws.is_some() {
             STATS.record_route(cf_route_label, domain.as_deref().unwrap_or("cloudflare"));
@@ -1100,6 +1117,14 @@ impl Route<'_> {
             }
         } else {
             STATS.record_ws_failure();
+            if self.runtime.cf_ips().len() > 1
+                && let Some(next_ip) = self.runtime.rotate_cf_ip()
+            {
+                info!(
+                    "[{}] CF IP pool rotated after failure → {}",
+                    self.label, next_ip
+                );
+            }
             warn!(
                 "[{}] DC{}{} CF proxy failed (all configured domains)",
                 self.label, self.dc, self.media
@@ -2331,22 +2356,42 @@ async fn handle_socks5_stream(
             ws_stream = Some(ws);
         } else {
             let first_domain = balance_offset(cf_domains, config.cf_balance, &CF_BALANCE_COUNTER);
-            let (ws, domain, _) = connect_cf_ws_for_dc_with_outbound_ordered_ip(
-                dc,
-                cf_domains,
-                is_media,
-                config.skip_tls_verify,
-                timeouts.cf_connect,
-                runtime.outbound(),
-                first_domain,
-                config.cf_no_tls,
-                runtime.cf_ip(),
-            )
-            .await;
+            let (ws, domain, _) = if config.cf_race && cf_domains.len() > 1 {
+                connect_cf_ws_race_with_outbound_ip(
+                    dc,
+                    cf_domains,
+                    is_media,
+                    config.skip_tls_verify,
+                    timeouts.cf_connect,
+                    runtime.outbound(),
+                    first_domain,
+                    config.cf_no_tls,
+                    runtime.cf_ip(),
+                )
+                .await
+            } else {
+                connect_cf_ws_for_dc_with_outbound_ordered_ip(
+                    dc,
+                    cf_domains,
+                    is_media,
+                    config.skip_tls_verify,
+                    timeouts.cf_connect,
+                    runtime.outbound(),
+                    first_domain,
+                    config.cf_no_tls,
+                    runtime.cf_ip(),
+                )
+                .await
+            };
             if ws.is_some() {
                 STATS.record_route(route_label, domain.as_deref().unwrap_or("cloudflare"));
             } else {
                 STATS.record_ws_failure();
+                if runtime.cf_ips().len() > 1
+                    && let Some(next_ip) = runtime.rotate_cf_ip()
+                {
+                    info!("[{}] SOCKS5 CF IP pool rotated → {}", label, next_ip);
+                }
             }
             ws_stream = ws;
         }

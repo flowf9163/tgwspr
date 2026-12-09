@@ -20,6 +20,7 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
     val config: StateFlow<ProxyConfigData> = repository.config
 
     val running = ProxyBridge.running
+    val pausedByVpn = ProxyBridge.pausedByVpn
     val tgLink = ProxyBridge.tgLink
     val error = ProxyBridge.error
     val stats = ProxyBridge.stats
@@ -162,6 +163,36 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _speedTestReport = MutableStateFlow<SpeedTestReport?>(null)
     val speedTestReport: StateFlow<SpeedTestReport?> = _speedTestReport.asStateFlow()
+
+    private val _showAccentDialog = MutableStateFlow(false)
+    val showAccentDialog: StateFlow<Boolean> = _showAccentDialog.asStateFlow()
+
+    private val _showCoreTuningDialog = MutableStateFlow(false)
+    val showCoreTuningDialog: StateFlow<Boolean> = _showCoreTuningDialog.asStateFlow()
+
+    private val _showSniCheckDialog = MutableStateFlow(false)
+    val showSniCheckDialog: StateFlow<Boolean> = _showSniCheckDialog.asStateFlow()
+
+    private val _sniTargetField = MutableStateFlow("faketls")
+    val sniTargetField: StateFlow<String> = _sniTargetField.asStateFlow()
+
+    private val _isProbingSnis = MutableStateFlow(false)
+    val isProbingSnis: StateFlow<Boolean> = _isProbingSnis.asStateFlow()
+
+    private val _sniProbeResults = MutableStateFlow<List<SniProbeResult>>(emptyList())
+    val sniProbeResults: StateFlow<List<SniProbeResult>> = _sniProbeResults.asStateFlow()
+
+    private val _showAutoTuneDialog = MutableStateFlow(false)
+    val showAutoTuneDialog: StateFlow<Boolean> = _showAutoTuneDialog.asStateFlow()
+
+    private val _isRunningAutoTune = MutableStateFlow(false)
+    val isRunningAutoTune: StateFlow<Boolean> = _isRunningAutoTune.asStateFlow()
+
+    private val _autoTuneReport = MutableStateFlow<AutoTuneReport?>(null)
+    val autoTuneReport: StateFlow<AutoTuneReport?> = _autoTuneReport.asStateFlow()
+
+    private val _isProbingRtt = MutableStateFlow(false)
+    val isProbingRtt: StateFlow<Boolean> = _isProbingRtt.asStateFlow()
 
     private val _showAllNewsDialog = MutableStateFlow(false)
     val showAllNewsDialog: StateFlow<Boolean> = _showAllNewsDialog.asStateFlow()
@@ -947,6 +978,181 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateUpdateChannel(channel: String) {
         repository.updateUpdateChannel(channel)
+    }
+
+    fun updateCfRaceEnabled(enabled: Boolean) {
+        repository.updateCfRaceEnabled(enabled)
+        if (running.value) restartIfRunning()
+    }
+
+    fun updateAccentColor(color: String) = repository.updateAccentColor(color)
+    fun updateAutoPauseOnVpn(enabled: Boolean) = repository.updateAutoPauseOnVpn(enabled)
+
+    fun setShowAccentDialog(show: Boolean) {
+        _showAccentDialog.value = show
+    }
+
+    fun setShowCoreTuningDialog(show: Boolean) {
+        _showCoreTuningDialog.value = show
+    }
+
+    fun updateCoreTuning(
+        wsTimeout: Int,
+        cfTimeout: Int,
+        cfCooldown: Int,
+        poolMaxAge: Int,
+        maxConns: Int,
+        skipTlsVerify: Boolean,
+    ) {
+        repository.updateCoreTuning(wsTimeout, cfTimeout, cfCooldown, poolMaxAge, maxConns, skipTlsVerify)
+        if (running.value) restartIfRunning()
+    }
+
+    fun addExtraLanSecret() {
+        val current = config.value.extraSecretsList().toMutableList()
+        if (current.size >= 5) return
+        current.add(ProxySettingsRepository.generateSecret())
+        repository.updateExtraSecrets(current.joinToString(","))
+        if (running.value) restartIfRunning()
+    }
+
+    fun removeExtraLanSecret(target: String) {
+        val next = config.value.extraSecretsList().filterNot { it.equals(target, ignoreCase = true) }
+        repository.updateExtraSecrets(next.joinToString(","))
+        if (running.value) restartIfRunning()
+    }
+
+    fun selectScannedCfIpPool(ips: List<String>) {
+        val cleaned = ips.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(5)
+        if (cleaned.isEmpty()) return
+        val csv = cleaned.joinToString(",")
+        _showCfScannerDialog.value = false
+        updateCfIp(csv)
+        val app = getApplication<Application>()
+        ProxyBridge.reportMessage(app.getString(R.string.cf_scanner_pool_applied, cleaned.size))
+    }
+
+    fun probeLiveRtt() {
+        if (_isProbingRtt.value) return
+        viewModelScope.launch {
+            _isProbingRtt.value = true
+            val args = config.value.buildCliArgs()
+            val ms = withContext(Dispatchers.IO) {
+                try {
+                    NativeProxy.nativeProbeRtt(args)
+                } catch (_: Throwable) {
+                    0L
+                }
+            }
+            if (ms > 0L) {
+                ProxyBridge.updateLiveRtt(ms)
+            }
+            _isProbingRtt.value = false
+        }
+    }
+
+    fun openSniChecker(targetField: String) {
+        _sniTargetField.value = targetField
+        _showSniCheckDialog.value = true
+        if (!_isProbingSnis.value) {
+            runSniProbe()
+        }
+    }
+
+    fun setShowSniCheckDialog(show: Boolean) {
+        _showSniCheckDialog.value = show
+    }
+
+    fun runSniProbe() {
+        if (_isProbingSnis.value) return
+        viewModelScope.launch {
+            _isProbingSnis.value = true
+            _sniProbeResults.value = emptyList()
+            val args = config.value.buildCliArgs()
+            val extra = listOf(config.value.faketlsDomain, config.value.frontingDomain)
+                .filter { it.isNotBlank() }
+                .joinToString(",")
+            val results = withContext(Dispatchers.IO) {
+                try {
+                    val raw = NativeProxy.nativeProbeSnis(args, extra).orEmpty()
+                    DiagnosticsParser.parseSniProbeTsv(raw)
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+            }
+            _sniProbeResults.value = results
+            _isProbingSnis.value = false
+        }
+    }
+
+    fun selectProbedSni(host: String) {
+        _showSniCheckDialog.value = false
+        if (_sniTargetField.value == "fronting") {
+            updateFrontingDomain(host)
+        } else {
+            updateFaketlsDomain(host)
+        }
+        val app = getApplication<Application>()
+        ProxyBridge.reportMessage(app.getString(R.string.sni_applied_hint, host))
+    }
+
+    fun openAutoTuneAndRun() {
+        _showAutoTuneDialog.value = true
+        if (!_isRunningAutoTune.value) {
+            runAutoTune()
+        }
+    }
+
+    fun setShowAutoTuneDialog(show: Boolean) {
+        _showAutoTuneDialog.value = show
+    }
+
+    fun runAutoTune() {
+        if (_isRunningAutoTune.value) return
+        viewModelScope.launch {
+            _isRunningAutoTune.value = true
+            _autoTuneReport.value = null
+            val args = config.value.buildCliArgs()
+            val report = withContext(Dispatchers.IO) {
+                try {
+                    val raw = NativeProxy.nativeAutoTune(args).orEmpty()
+                    DiagnosticsParser.parseAutoTuneTsv(raw)
+                } catch (e: Throwable) {
+                    AutoTuneReport(
+                        ok = false,
+                        bestDomain = "",
+                        cfIpsCsv = "",
+                        cfNoTls = true,
+                        bestRttMs = 0L,
+                        speedKbps = 0L,
+                        throttled = false,
+                        summary = e.message ?: "Ошибка автонастройки",
+                    )
+                }
+            }
+            _autoTuneReport.value = report
+            _isRunningAutoTune.value = false
+        }
+    }
+
+    fun applyAutoTuneResult() {
+        val rep = _autoTuneReport.value ?: return
+        if (!rep.ok) return
+        _showAutoTuneDialog.value = false
+        if (rep.bestDomain.isNotBlank()) {
+            repository.updateCustomDomain(rep.bestDomain)
+        }
+        repository.updateCfNoTls(rep.cfNoTls)
+        repository.updateCfPriority(true)
+        repository.updateCfIp(rep.cfIpsCsv)
+        val app = getApplication<Application>()
+        TrafficHistoryManager.recordEvent(app, "profile", "Автонастройка: ${rep.bestDomain} (${rep.bestRttMs} мс)")
+        if (running.value) {
+            restartIfRunning()
+            ProxyBridge.reportMessage(app.getString(R.string.autotune_applied_restarting))
+        } else {
+            ProxyBridge.reportMessage(app.getString(R.string.autotune_applied))
+        }
     }
 
     fun clearLogs() {

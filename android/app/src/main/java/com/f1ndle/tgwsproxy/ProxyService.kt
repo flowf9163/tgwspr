@@ -45,6 +45,8 @@ class ProxyService : Service() {
      * notification and stop instead of leaving "Running" up with no listener.
      */
     private var proxyStarted = false
+    private var pausedByVpn = false
+    private var pausedArgs: String? = null
     private var statsJob: Job? = null
     private var lastNotificationText: String = ""
     private var lastTrackedUp: Long = 0L
@@ -66,7 +68,7 @@ class ProxyService : Service() {
             ProxyBridge.running.collect { isRunning ->
                 ProxyTileService.requestUpdate(this@ProxyService)
                 ProxyWidgetProvider.requestUpdate(this@ProxyService)
-                if (proxyStarted && !isRunning) {
+                if (proxyStarted && !isRunning && !pausedByVpn) {
                     proxyStarted = false
                     stopStatsPoller()
                     unregisterNetworkMonitor()
@@ -184,6 +186,8 @@ class ProxyService : Service() {
     }
 
     private fun startProxy(args: String) {
+        pausedByVpn = false
+        ProxyBridge.setPausedByVpn(false)
         prefs().edit { putString(PREF_ARGS, args) }
         ProxyBridge.clearError()
         goForeground(getString(R.string.status_starting))
@@ -371,6 +375,41 @@ class ProxyService : Service() {
         if (prevHandle == null) return
         if (prevHandle == handle && prevTransport == transportSig) return
 
+        val autoPauseVpn = ProxySettingsRepository.isAutoPauseOnVpnEnabled(this)
+        val vpnNow = caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true || isAnyVpnActive(cm)
+        if (autoPauseVpn) {
+            if (vpnNow && !pausedByVpn && proxyStarted) {
+                pausedByVpn = true
+                pausedArgs = prefs().getString(PREF_ARGS, null) ?: ProxySettingsRepository.getSavedArgs(this)
+                ProxyBridge.setPausedByVpn(true)
+                stopStatsPoller()
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        if (NativeProxy.nativeIsRunning()) {
+                            NativeProxy.nativeStop()
+                        }
+                    }
+                    ProxyBridge.onLog("[vpn] Активен системный VPN — прокси на паузе")
+                    TrafficHistoryManager.recordEvent(this@ProxyService, "net", "Пауза: активен системный VPN")
+                    goForeground(getString(R.string.status_paused_vpn))
+                }
+                return
+            } else if (!vpnNow && pausedByVpn) {
+                pausedByVpn = false
+                ProxyBridge.setPausedByVpn(false)
+                val resumeArgs = pausedArgs ?: ProxySettingsRepository.getSavedArgs(this)
+                ProxyBridge.onLog("[vpn] Системный VPN отключён — возобновляю прокси")
+                TrafficHistoryManager.recordEvent(this@ProxyService, "net", "Возобновлено после отключения VPN")
+                scope.launch {
+                    delay(400L)
+                    startProxy(resumeArgs)
+                }
+                return
+            }
+        }
+
+        if (pausedByVpn) return
+
         val autoSwitch = ProxySettingsRepository.isAutoSwitchPresetEnabled(this)
         val autoReconnect = ProxySettingsRepository.isAutoReconnectEnabled(this)
         if (!autoSwitch && !autoReconnect) return
@@ -472,8 +511,22 @@ class ProxyService : Service() {
         }
     }
 
+    private fun isAnyVpnActive(cm: ConnectivityManager): Boolean {
+        return try {
+            @Suppress("DEPRECATION")
+            cm.allNetworks.any { net ->
+                cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     private fun stopProxy() {
         proxyStarted = false
+        pausedByVpn = false
+        pausedArgs = null
+        ProxyBridge.setPausedByVpn(false)
         stopStatsPoller()
         unregisterNetworkMonitor()
         TrafficHistoryManager.recordEvent(this, "stop", "Прокси остановлен")
@@ -506,6 +559,16 @@ class ProxyService : Service() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val openTgIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_SHORTCUT_ACTION, MainActivity.SHORTCUT_OPEN_TG)
+        }
+        val openTg = PendingIntent.getActivity(
+            this,
+            3,
+            openTgIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         val reconnect = PendingIntent.getService(
             this,
             2,
@@ -535,6 +598,7 @@ class ProxyService : Service() {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .addAction(0, getString(R.string.notification_action_open_tg), openTg)
             .addAction(0, getString(R.string.notification_action_reconnect), reconnect)
             .addAction(0, getString(R.string.stop), stop)
 

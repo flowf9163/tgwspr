@@ -115,6 +115,7 @@ internal fun CfIpScannerDialog(
     results: List<CfIpScanResult>,
     onRetry: () -> Unit,
     onSelectIp: (String) -> Unit,
+    onSelectIpPool: (List<String>) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = LocalAppColors.current
@@ -177,6 +178,24 @@ internal fun CfIpScannerDialog(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                        }
+                        if (working.size >= 2) {
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedButton(
+                                onClick = { onSelectIpPool(working.take(3).map { it.ip }) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(36.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.cf_scanner_apply_pool),
+                                    fontSize = 12.sp,
+                                    color = colors.accent,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
                         }
                         Spacer(Modifier.height(8.dp))
                     }
