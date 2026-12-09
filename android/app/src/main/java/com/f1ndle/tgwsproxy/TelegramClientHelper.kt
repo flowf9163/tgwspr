@@ -25,6 +25,10 @@ object TelegramClientHelper {
         "uz.unnarsx.cherrygram" to "Cherrygram",
         "org.telegram.plus" to "Plus Messenger",
         "app.nicegram" to "Nicegram",
+        "com.exteragram.messenger" to "exteraGram",
+        "com.iMe.android" to "iMe",
+        "org.vidogram.messenger" to "Vidogram",
+        "ir.ilmili.telegraph" to "Graph Messenger",
     )
 
     fun findInstalledClients(context: Context): List<TelegramClientApp> {

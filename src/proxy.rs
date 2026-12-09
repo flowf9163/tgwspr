@@ -192,6 +192,7 @@ pub fn reset_all_cooldowns() {
     CF_WORKER_FAIL.clear_all();
     FRONTING_FAIL.clear_all();
     crate::vless_xhttp::clear_pool();
+    crate::tun_bridge::reset_connections();
 }
 
 fn upstream_key(host: &str, port: u16) -> String {

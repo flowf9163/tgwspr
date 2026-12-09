@@ -13,7 +13,7 @@ use std::time::Duration;
 use jni::objects::{Global, JClass, JObject, JString, JValue, JValueOwned};
 use jni::signature::MethodSignature;
 use jni::strings::JNIString;
-use jni::sys::{JNI_FALSE, JNI_TRUE, JNI_VERSION_1_6, jboolean, jlong, jstring};
+use jni::sys::{JNI_FALSE, JNI_TRUE, JNI_VERSION_1_6, jboolean, jint, jlong, jstring};
 use jni::{EnvUnowned, Outcome, jni_sig};
 use tokio::sync::{Notify, watch};
 use tracing_subscriber::layer::SubscriberExt as _;
@@ -27,6 +27,7 @@ use tg_ws_proxy_rs::proxy;
 use tg_ws_proxy_rs::scanner;
 use tg_ws_proxy_rs::server;
 use tg_ws_proxy_rs::stats::STATS;
+use tg_ws_proxy_rs::tun_bridge;
 use tg_ws_proxy_rs::vless_xhttp;
 use tg_ws_proxy_rs::ws_client;
 
@@ -395,6 +396,55 @@ pub extern "system" fn Java_com_f1ndle_tgwsproxy_NativeProxy_nativeIsWhitelistAc
     } else {
         JNI_FALSE
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_f1ndle_tgwsproxy_NativeProxy_nativeStartTun<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    class: JClass<'caller>,
+    tun_fd: jint,
+    local_socks_port: jint,
+) -> jstring {
+    unowned_env
+        .with_env(|env| -> jni::errors::Result<jstring> {
+            cache_native_class(env, &class);
+            let port = u16::try_from(local_socks_port).unwrap_or(0);
+            match tun_bridge::start(tun_fd, port) {
+                Ok(()) => Ok(std::ptr::null_mut()),
+                Err(e) => throw_string(env, &e),
+            }
+        })
+        .into_outcome()
+        .into_value()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_f1ndle_tgwsproxy_NativeProxy_nativeStopTun<'caller>(
+    _unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+) {
+    tun_bridge::stop();
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_f1ndle_tgwsproxy_NativeProxy_nativeIsTunRunning<'caller>(
+    _unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+) -> jboolean {
+    if tun_bridge::is_running() {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_f1ndle_tgwsproxy_NativeProxy_nativeResetTunConnections<'caller>(
+    _unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+) {
+    vless_xhttp::clear_pool();
+    tun_bridge::reset_connections();
 }
 
 #[unsafe(no_mangle)]

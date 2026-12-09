@@ -13,5 +13,6 @@ pub mod scanner;
 pub mod server;
 pub mod splitter;
 pub mod stats;
+pub mod tun_bridge;
 pub mod vless_xhttp;
 pub mod ws_client;

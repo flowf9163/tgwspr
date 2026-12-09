@@ -250,6 +250,27 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
         WhitelistManager.applyToNative(application)
         refreshWhitelistStatus(silent = true)
         viewModelScope.launch {
+            WhitelistManager.stateVersion.collect {
+                val cur = _whitelistState.value
+                val fresh = WhitelistManager.readUiState(application)
+                _whitelistState.value = fresh.copy(
+                    isBusy = cur.isBusy,
+                    statusMessage = cur.statusMessage,
+                    errorMessage = cur.errorMessage,
+                )
+            }
+        }
+        viewModelScope.launch {
+            TgDirectVpnService.running.collect { vpnOn ->
+                val cur = _whitelistState.value
+                if (cur.directVpnRunning != vpnOn) {
+                    _whitelistState.value = WhitelistManager.readUiState(application).copy(
+                        directVpnRunning = vpnOn,
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
             ProxyBridge.logs.collect { line ->
                 _logs.add(LogLine(nextLogId++, line))
                 if (_logs.size > MAX_LOG_LINES) {
@@ -519,20 +540,60 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun toggleWhitelistMode(enabled: Boolean) {
+    fun setWhitelistMode(mode: WhitelistMode) {
         val app = getApplication<Application>()
-        val updated = WhitelistManager.setEnabled(app, enabled)
-        _whitelistState.value = updated.copy(
-            statusMessage = if (updated.isActiveAndEnabled) {
-                "Режим обхода белых списков включён"
+        val updated = WhitelistManager.setMode(app, mode)
+        val msg = when (mode) {
+            WhitelistMode.AUTO_MOBILE -> if (updated.tunnelActiveNow) {
+                "Авто-режим: мобильная сеть (обход включён)"
             } else {
-                "Обычный режим Cloudflare"
-            },
-            errorMessage = null,
-        )
+                "Авто-режим: Wi-Fi (включится на мобильной сети)"
+            }
+            WhitelistMode.ALWAYS -> "Обход белых списков включён всегда"
+            WhitelistMode.OFF -> "Обход белых списков выключен"
+        }
+        _whitelistState.value = updated.copy(statusMessage = msg, errorMessage = null)
+        if (TgDirectVpnService.isRunning) {
+            TgDirectVpnService.refresh(app)
+        }
         if (running.value) {
             restartIfRunning()
         }
+    }
+
+    fun startDirectTgVpn() {
+        val app = getApplication<Application>()
+        val st = WhitelistManager.readUiState(app)
+        if (!st.hasSubscription || st.isExpired) {
+            _whitelistState.value = st.copy(errorMessage = "Активируйте подписку для прямого обхода")
+            return
+        }
+        if (st.mode == WhitelistMode.OFF) {
+            WhitelistManager.setMode(app, WhitelistMode.AUTO_MOBILE)
+        }
+        TgDirectVpnService.start(app, config.value.port)
+        _whitelistState.value = WhitelistManager.readUiState(app).copy(
+            directVpnRunning = true,
+            statusMessage = "Прямой обход Telegram включён",
+            errorMessage = null,
+        )
+    }
+
+    fun stopDirectTgVpn() {
+        val app = getApplication<Application>()
+        TgDirectVpnService.stop(app)
+        _whitelistState.value = WhitelistManager.readUiState(app).copy(
+            directVpnRunning = false,
+            statusMessage = "Прямой обход Telegram остановлен",
+            errorMessage = null,
+        )
+    }
+
+    fun reportDirectVpnPermissionDenied() {
+        _whitelistState.value = _whitelistState.value.copy(
+            directVpnRunning = false,
+            errorMessage = "Нужно разрешить VPN-подключение для прямого обхода Telegram",
+        )
     }
 
     fun refreshWhitelistStatus(silent: Boolean = false) {

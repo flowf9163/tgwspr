@@ -314,6 +314,17 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
     val whitelistState by viewModel.whitelistState.collectAsStateWithLifecycle()
     val showWhitelistCodeDialog by viewModel.showWhitelistCodeDialog.collectAsStateWithLifecycle()
 
+    val context = LocalContext.current
+    val vpnPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+    ) { res ->
+        if (res.resultCode == android.app.Activity.RESULT_OK) {
+            viewModel.startDirectTgVpn()
+        } else {
+            viewModel.reportDirectVpnPermissionDenied()
+        }
+    }
+
     var settingsSearchQuery by remember { mutableStateOf("") }
 
     LaunchedEffect(floatingQuote) {
@@ -797,7 +808,19 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                     // Whitelist Bypass Subscription Card (Telegram-only + AquaVPN upsell)
                     WhitelistHomeCard(
                         state = whitelistState,
-                        onToggleEnabled = viewModel::toggleWhitelistMode,
+                        onSelectMode = viewModel::setWhitelistMode,
+                        onToggleDirectVpn = { enable ->
+                            if (!enable) {
+                                viewModel.stopDirectTgVpn()
+                            } else {
+                                val prepIntent = android.net.VpnService.prepare(context)
+                                if (prepIntent != null) {
+                                    vpnPermissionLauncher.launch(prepIntent)
+                                } else {
+                                    viewModel.startDirectTgVpn()
+                                }
+                            }
+                        },
                         onOpenBot = viewModel::openWhitelistBot,
                         onOpenCodeDialog = { viewModel.setShowWhitelistCodeDialog(true) },
                         onRefreshStatus = { viewModel.refreshWhitelistStatus(silent = false) },

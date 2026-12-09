@@ -377,7 +377,8 @@ class ProxyService : Service() {
         if (prevHandle == handle && prevTransport == transportSig) return
 
         val autoPauseVpn = ProxySettingsRepository.isAutoPauseOnVpnEnabled(this)
-        val vpnNow = caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true || isAnyVpnActive(cm)
+        val vpnNow = !TgDirectVpnService.isRunning &&
+            (caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true || isAnyVpnActive(cm))
         if (autoPauseVpn) {
             if (vpnNow && !pausedByVpn && proxyStarted) {
                 pausedByVpn = true
@@ -410,6 +411,23 @@ class ProxyService : Service() {
         }
 
         if (pausedByVpn) return
+
+        // Auto Wi-Fi / Mobile switch for Whitelist Bypass Mode (always evaluated)
+        val wasWlActive = NativeProxy.nativeIsWhitelistActive()
+        val nowWlActive = WhitelistManager.applyToNative(this)
+        WhitelistManager.notifyChanged()
+        if (wasWlActive != nowWlActive) {
+            val wlMsg = if (nowWlActive) {
+                "[network] Мобильная сеть — включён обход белых списков (XHTTP)"
+            } else {
+                "[network] Wi-Fi — обход белых списков на паузе (обычный Cloudflare)"
+            }
+            ProxyBridge.onLog(wlMsg)
+            TrafficHistoryManager.recordEvent(this, "net", wlMsg.removePrefix("[network] "))
+            if (proxyStarted && NativeProxy.nativeIsRunning()) {
+                reconnectProxy(reason = wlMsg.removePrefix("[network] "))
+            }
+        }
 
         val autoSwitch = ProxySettingsRepository.isAutoSwitchPresetEnabled(this)
         val autoReconnect = ProxySettingsRepository.isAutoReconnectEnabled(this)

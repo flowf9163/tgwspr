@@ -40,14 +40,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.f1ndle.tgwsproxy.WhitelistMode
 import com.f1ndle.tgwsproxy.WhitelistUiState
 
 @Composable
 fun WhitelistHomeCard(
     state: WhitelistUiState,
-    onToggleEnabled: (Boolean) -> Unit,
+    onSelectMode: (WhitelistMode) -> Unit,
+    onToggleDirectVpn: (Boolean) -> Unit,
     onOpenBot: () -> Unit,
     onOpenCodeDialog: () -> Unit,
     onRefreshStatus: () -> Unit,
@@ -74,6 +77,7 @@ fun WhitelistHomeCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val dotColor = when {
                         state.isActiveAndEnabled -> colors.statusGreen
+                        state.hasSubscription && state.mode == WhitelistMode.AUTO_MOBILE -> Color(0xFFF59E0B)
                         state.hasSubscription -> colors.accent
                         state.isExpired -> colors.statusRed
                         else -> colors.textMuted
@@ -115,7 +119,82 @@ fun WhitelistHomeCard(
             Spacer(Modifier.height(10.dp))
 
             if (state.hasSubscription && !state.isExpired) {
-                // Active subscription layout with 1-tap toggle
+                // Subscription info + live Wi-Fi / Mobile status
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.background)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    val title = if (state.isTrial) {
+                        "Пробный доступ · до ${state.formattedExpiry()} МСК"
+                    } else {
+                        "Подписка · до ${state.formattedExpiry()} МСК"
+                    }
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textPrimary,
+                            fontSize = 13.sp,
+                        ),
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    val (liveLabel, liveColor) = when {
+                        state.mode == WhitelistMode.OFF ->
+                            "Выключен · используется обычный Cloudflare" to colors.textSecondary
+                        state.mode == WhitelistMode.AUTO_MOBILE && !state.tunnelActiveNow ->
+                            "Пауза на Wi-Fi · включится сам на мобильной сети" to Color(0xFFF59E0B)
+                        state.mode == WhitelistMode.AUTO_MOBILE && state.tunnelActiveNow ->
+                            "Активен сейчас · мобильная сеть (XHTTP)" to colors.statusGreen
+                        else ->
+                            "Активен всегда · Wi-Fi и мобильная сеть (XHTTP)" to colors.statusGreen
+                    }
+                    Text(
+                        text = liveLabel,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = liveColor,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 11.sp,
+                        ),
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                // 3-way mode selector: Авто (моб.) | Всегда | Выкл
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.background)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    ModeSegmentChip(
+                        label = "Авто (моб.)",
+                        selected = state.mode == WhitelistMode.AUTO_MOBILE,
+                        onClick = { onSelectMode(WhitelistMode.AUTO_MOBILE) },
+                        modifier = Modifier.weight(1.15f),
+                    )
+                    ModeSegmentChip(
+                        label = "Всегда",
+                        selected = state.mode == WhitelistMode.ALWAYS,
+                        onClick = { onSelectMode(WhitelistMode.ALWAYS) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    ModeSegmentChip(
+                        label = "Выкл",
+                        selected = state.mode == WhitelistMode.OFF,
+                        onClick = { onSelectMode(WhitelistMode.OFF) },
+                        modifier = Modifier.weight(0.85f),
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                // Direct per-app Telegram bypass toggle (works even with proxy turned OFF)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -125,35 +204,33 @@ fun WhitelistHomeCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        val title = if (state.isTrial) {
-                            "Пробный доступ активен"
-                        } else {
-                            "Подписка активна"
-                        }
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                         Text(
-                            text = title,
+                            text = "Прямой обход Telegram (без прокси)",
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontWeight = FontWeight.SemiBold,
                                 color = colors.textPrimary,
                                 fontSize = 13.sp,
                             ),
                         )
-                        val exp = state.formattedExpiry()
-                        if (exp.isNotBlank()) {
-                            Text(
-                                text = "Действует до $exp МСК",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    color = colors.textSecondary,
-                                    fontSize = 12.sp,
-                                ),
-                            )
-                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = if (state.directVpnRunning) {
+                                "Работает напрямую для Telegram — прокси можно выключить"
+                            } else {
+                                "Перехватывает только Telegram без настройки прокси в TG"
+                            },
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = if (state.directVpnRunning) colors.statusGreen else colors.textSecondary,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                            ),
+                        )
                     }
 
                     Switch(
-                        checked = state.enabled,
-                        onCheckedChange = onToggleEnabled,
+                        checked = state.directVpnRunning,
+                        onCheckedChange = onToggleDirectVpn,
                         enabled = !state.isBusy,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
@@ -229,7 +306,7 @@ fun WhitelistHomeCard(
                     text = if (state.isExpired) {
                         "Срок действия подписки истёк. Продлите доступ в @tgwsbsbot, чтобы снова обходить мобильные белые списки."
                     } else {
-                        "Выделенный защищённый канал для Telegram при мобильных белых списках. 1 день бесплатно, далее от 49 ₽/мес."
+                        "Выделенный защищённый канал для Telegram при мобильных белых списках (с автопереключением на Wi-Fi и прямым режимом без прокси). 1 день бесплатно, далее от 49 ₽/мес."
                     },
                     style = MaterialTheme.typography.bodySmall.copy(
                         color = if (state.isExpired) colors.statusRed else colors.textSecondary,
@@ -347,6 +424,33 @@ fun WhitelistHomeCard(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ModeSegmentChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalAppColors.current
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (selected) colors.accent else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(vertical = 7.dp, horizontal = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) Color.White else colors.textSecondary,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+        )
     }
 }
 

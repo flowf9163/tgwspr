@@ -116,6 +116,16 @@ base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+# Userspace TCP/IP stack for Android per-app direct Telegram VpnService TUN
+[target.'cfg(unix)'.dependencies]
+smoltcp = { version = "0.14", default-features = false, features = [
+    "std",
+    "medium-ip",
+    "proto-ipv4",
+    "socket-tcp",
+] }
+libc = "0.2"
+
 [dev-dependencies]
 rcgen = "0.12"
 

@@ -23,6 +23,10 @@
         <package android:name="org.forkclient.messenger" />
         <package android:name="app.nicegram" />
         <package android:name="uz.unnarsx.cherrygram" />
+        <package android:name="com.exteragram.messenger" />
+        <package android:name="com.iMe.android" />
+        <package android:name="org.vidogram.messenger" />
+        <package android:name="ir.ilmili.telegraph" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="tg" />
@@ -67,6 +71,19 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps the local Telegram MTProto WebSocket proxy listening" />
+        </service>
+
+        <service
+            android:name=".TgDirectVpnService"
+            android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:foregroundServiceType="specialUse">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Routes only Telegram app traffic through the local whitelist bypass tunnel" />
         </service>
 
         <receiver

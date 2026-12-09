@@ -65,6 +65,18 @@ object NativeProxy {
     external fun nativeIsWhitelistActive(): Boolean
 
     @JvmStatic
+    external fun nativeStartTun(tunFd: Int, localSocksPort: Int): String?
+
+    @JvmStatic
+    external fun nativeStopTun()
+
+    @JvmStatic
+    external fun nativeIsTunRunning(): Boolean
+
+    @JvmStatic
+    external fun nativeResetTunConnections()
+
+    @JvmStatic
     fun onNativeLog(line: String) {
         ProxyBridge.onLog(line)
     }
