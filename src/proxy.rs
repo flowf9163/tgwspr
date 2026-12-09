@@ -2445,7 +2445,7 @@ async fn handle_socks5_stream(
             .unwrap_or_else(|| "149.154.167.51".to_string());
         let port = if target_port > 0 { target_port } else { 443 };
         let (mut rem_reader, mut rem_writer) =
-            match crate::vless_xhttp::connect(&wl_cfg, &dst, port, &init, timeouts.tcp_connect).await
+            match crate::vless_xhttp::connect(&wl_cfg, &dst, port, &init, timeouts.cf_connect).await
             {
                 Ok(pair) => pair,
                 Err(e) => {
