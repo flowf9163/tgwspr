@@ -2419,7 +2419,8 @@ async fn handle_socks5_stream(
         };
         let first_slice = &first_buf[..first_n];
         let (dc, is_media) = if first_n >= 64
-            && let Some((extracted_dc, extracted_media)) = dc_from_socks5_init(&first_slice[..64])
+            && let Ok(init64) = <&[u8; 64]>::try_from(&first_slice[..64])
+            && let Some((extracted_dc, extracted_media)) = dc_from_socks5_init(init64)
         {
             (extracted_dc, extracted_media)
         } else if let Some(ip) = target_ip_opt {
