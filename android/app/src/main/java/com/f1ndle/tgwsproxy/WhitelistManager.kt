@@ -38,6 +38,8 @@ data class WhitelistUiState(
     val expiresAt: Long = 0L,
     val enabled: Boolean = false,
     val tunnelActiveNow: Boolean = false,
+    val freeVlessEnabled: Boolean = false,
+    val freeVlessActiveNow: Boolean = false,
     val onMobileNetwork: Boolean = false,
     val directVpnRunning: Boolean = false,
     val isBusy: Boolean = false,
@@ -46,6 +48,9 @@ data class WhitelistUiState(
 ) {
     val isActiveAndEnabled: Boolean
         get() = hasSubscription && !isExpired && tunnelActiveNow
+
+    val anyVlessActiveNow: Boolean
+        get() = tunnelActiveNow || freeVlessActiveNow
 
     val isEnabled: Boolean
         get() = hasSubscription && !isExpired && enabled
@@ -69,19 +74,22 @@ private data class VaultRecord(
     val sealedTransport: String,
 )
 
+private data class FreeVaultRecord(
+    val sealedTransport: String,
+    val fetchedAt: Long,
+)
+
 /**
- * Manages paid / trial whitelist-bypass subscriptions, Keystore encryption,
- * split hardware fingerprinting (Widevine + AndroidID), native HMAC request signing,
- * and strict mobile-network-only activation.
+ * Manages BOTH:
+ * 1. Paid / trial whitelist-bypass subscriptions (strictly mobile cellular only, via CDN).
+ * 2. Free Direct VLESS (Telegram-only, no white-lists, works on BOTH Wi-Fi and Mobile).
  *
  * Security design:
  * - Zero transport endpoints, paths, or UUIDs exist in APK or source code.
  * - API requests are authenticated with native Rust HMAC-SHA256 headers
  *   (`X-Client-Ts`, `X-Client-Nonce`, `X-Client-Sig`).
- * - Server returns an authenticated, device-bound `sealed_transport` blob
- *   which is stored inside Android Keystore (AES-256-GCM) and unsealed strictly
- *   inside native Rust RAM via [NativeProxy.nativeSetWhitelistSealedConfig].
- * - Whitelist bypass activates STRICTLY on mobile cellular networks (never on Wi-Fi).
+ * - Server returns device-bound `sealed_transport` blobs stored inside Android Keystore
+ *   (AES-256-GCM) and unsealed strictly inside native Rust RAM.
  */
 object WhitelistManager {
     private const val API_BASE = "https://ota.f1ndle.biz/api/sub"
@@ -92,8 +100,15 @@ object WhitelistManager {
     private const val KEY_BLOB = "enc_blob"
     private const val KEY_ENABLED = "wl_enabled"
     private const val KEY_MODE_LEGACY = "wl_mode"
+    private const val KEY_FREE_BLOB = "enc_free_blob"
+    private const val KEY_FREE_ENABLED = "free_vless_enabled"
     private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
     private const val KEY_ALIAS = "tgws_wl_vault_v1"
+    private const val FREE_CACHE_TTL_SECS = 24L * 3600L
+
+    const val CHANNEL_NONE = "none"
+    const val CHANNEL_PAID = "paid"
+    const val CHANNEL_FREE = "free"
 
     private val WIDEVINE_UUID = UUID(-0x121074568629b532L, -0x5c37d8232ae2de13L)
 
@@ -105,6 +120,11 @@ object WhitelistManager {
 
     @Volatile
     private var cachedWidevineHash: String? = null
+
+    @Volatile
+    private var activeChannel: String = CHANNEL_NONE
+
+    fun currentActiveChannel(): String = activeChannel
 
     private fun sha256Hex(input: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
@@ -156,8 +176,6 @@ object WhitelistManager {
 
     /**
      * Returns true ONLY when the device is on mobile cellular data (no Wi-Fi or Ethernet).
-     * Inspects underlying non-VPN networks so our own per-app Telegram VPN does not
-     * mask the real Wi-Fi / cellular transport.
      */
     @Suppress("DEPRECATION")
     fun isOnMobileCellularOnly(context: Context): Boolean {
@@ -248,6 +266,9 @@ object WhitelistManager {
         return legacyMode == "auto_mobile" || legacyMode == "always"
     }
 
+    private fun readSavedFreeEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_FREE_ENABLED, false)
+
     private fun readVault(context: Context): VaultRecord? {
         val blob = prefs(context).getString(KEY_BLOB, null) ?: return null
         val jsonStr = decrypt(blob) ?: return null
@@ -255,7 +276,6 @@ object WhitelistManager {
             val obj = JSONObject(jsonStr)
             val token = obj.optString("session_token", "")
             if (token.isBlank()) return null
-            // Sealed blob (empty on legacy pre-hardening vaults until next /status sync)
             val sealed = obj.optString("sealed_transport", "")
             VaultRecord(
                 sessionToken = token,
@@ -264,6 +284,22 @@ object WhitelistManager {
                 planName = obj.optString("plan_name", ""),
                 isTrial = obj.optBoolean("is_trial", false),
                 sealedTransport = sealed,
+            )
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun readFreeVault(context: Context): FreeVaultRecord? {
+        val blob = prefs(context).getString(KEY_FREE_BLOB, null) ?: return null
+        val jsonStr = decrypt(blob) ?: return null
+        return try {
+            val obj = JSONObject(jsonStr)
+            val sealed = obj.optString("sealed_transport", "")
+            if (sealed.isBlank()) return null
+            FreeVaultRecord(
+                sealedTransport = sealed,
+                fetchedAt = obj.optLong("fetched_at", 0L),
             )
         } catch (_: Throwable) {
             null
@@ -289,14 +325,25 @@ object WhitelistManager {
         }.apply()
     }
 
+    private fun saveFreeVault(context: Context, sealedTransport: String) {
+        val obj = JSONObject().apply {
+            put("sealed_transport", sealedTransport)
+            put("fetched_at", System.currentTimeMillis() / 1000L)
+        }
+        val enc = encrypt(obj.toString())
+        prefs(context).edit().putString(KEY_FREE_BLOB, enc).apply()
+    }
+
     fun clearVault(context: Context) {
         prefs(context).edit()
             .remove(KEY_BLOB)
             .remove(KEY_MODE_LEGACY)
             .putBoolean(KEY_ENABLED, false)
             .apply()
-        runCatching { NativeProxy.nativeSetWhitelistSealedConfig(false, "", "") }
-        TgDirectVpnService.stop(context)
+        applyToNative(context)
+        if (!readSavedFreeEnabled(context)) {
+            TgDirectVpnService.stop(context)
+        }
         notifyChanged()
     }
 
@@ -309,52 +356,78 @@ object WhitelistManager {
         val onMobile = isOnMobileCellularOnly(context)
         val vpnOn = TgDirectVpnService.isRunning ||
             runCatching { NativeProxy.nativeIsTunRunning() }.getOrDefault(false)
-        val rec = readVault(context) ?: return WhitelistUiState(
-            onMobileNetwork = onMobile,
-            directVpnRunning = vpnOn,
-        )
-        val expired = rec.expiresAt in 1..now
-        val active = rec.expiresAt > now
-        val enabled = active && readSavedEnabled(context)
-        // Strictly mobile-cellular only — never active on Wi-Fi / Ethernet.
-        val tunnelNow = enabled && onMobile && rec.sealedTransport.isNotBlank()
+        val freeEnabled = readSavedFreeEnabled(context)
+        val freeRec = readFreeVault(context)
+        val rec = readVault(context)
+
+        val expired = rec != null && rec.expiresAt in 1..now
+        val active = rec != null && rec.expiresAt > now
+        val paidEnabled = active && readSavedEnabled(context)
+        // Paid whitelist bypass is strictly mobile-cellular only.
+        val paidNow = paidEnabled && onMobile && !rec?.sealedTransport.isNullOrBlank()
+        // Free Direct VLESS works on BOTH Wi-Fi and Mobile when paid whitelist is not active.
+        val freeNow = !paidNow && freeEnabled && freeRec != null && freeRec.sealedTransport.isNotBlank()
+
         return WhitelistUiState(
             hasSubscription = active,
             isExpired = expired,
-            isTrial = rec.isTrial,
-            planName = rec.planName,
-            expiresAt = rec.expiresAt,
-            enabled = enabled,
-            tunnelActiveNow = tunnelNow,
+            isTrial = rec?.isTrial == true,
+            planName = rec?.planName.orEmpty(),
+            expiresAt = rec?.expiresAt ?: 0L,
+            enabled = paidEnabled,
+            tunnelActiveNow = paidNow,
+            freeVlessEnabled = freeEnabled,
+            freeVlessActiveNow = freeNow,
             onMobileNetwork = onMobile,
             directVpnRunning = vpnOn,
         )
     }
 
     /**
-     * Evaluate current subscription + toggle + network (strictly mobile cellular only)
-     * and unseal/load the transport inside native Rust RAM.
-     * Returns true if VLESS+XHTTP is active right now.
+     * Evaluate active channel (Priority 1: Paid Whitelist on mobile;
+     * Priority 2: Free Direct VLESS on Wi-Fi or mobile; Fallback: Cloudflare WS)
+     * and unseal/load the right transport inside native Rust RAM.
+     * Returns true if any VLESS+XHTTP tunnel is active right now.
      */
     fun applyToNative(context: Context): Boolean {
         val now = System.currentTimeMillis() / 1000L
         val rec = readVault(context)
-        val enabled = readSavedEnabled(context)
+        val paidEnabled = readSavedEnabled(context)
         val onMobile = isOnMobileCellularOnly(context)
-        val shouldEnable = rec != null &&
+        val devHash = getDeviceHash(context)
+
+        // Priority 1: Paid Whitelist Bypass (strictly mobile cellular only)
+        if (rec != null &&
             rec.expiresAt > now &&
             rec.sealedTransport.isNotBlank() &&
-            enabled &&
+            paidEnabled &&
             onMobile
-
-        if (shouldEnable) {
-            val devHash = getDeviceHash(context)
+        ) {
             val err = runCatching {
-                NativeProxy.nativeSetWhitelistSealedConfig(true, rec!!.sealedTransport, devHash)
+                NativeProxy.nativeSetWhitelistSealedConfig(true, rec.sealedTransport, devHash)
             }.getOrElse { it.message ?: "native error" }
-            return err == null
+            if (err == null) {
+                activeChannel = CHANNEL_PAID
+                return true
+            }
         }
+
+        // Priority 2: Free Direct VLESS (works on BOTH Wi-Fi and Mobile, Telegram-only)
+        val freeEnabled = readSavedFreeEnabled(context)
+        val freeRec = readFreeVault(context)
+        if (freeEnabled && freeRec != null && freeRec.sealedTransport.isNotBlank()) {
+            val err = runCatching {
+                NativeProxy.nativeSetWhitelistSealedConfig(true, freeRec.sealedTransport, devHash)
+            }.getOrElse { it.message ?: "native error" }
+            if (err == null) {
+                activeChannel = CHANNEL_FREE
+                return true
+            }
+        }
+
+        // Fallback: Cloudflare WS
         runCatching { NativeProxy.nativeSetWhitelistSealedConfig(false, "", "") }
+        activeChannel = CHANNEL_NONE
         return false
     }
 
@@ -369,6 +442,65 @@ object WhitelistManager {
         notifyChanged()
         return readUiState(context)
     }
+
+    suspend fun ensureFreeTransport(context: Context, force: Boolean = false): Pair<Boolean, String?> =
+        withContext(Dispatchers.IO) {
+            val now = System.currentTimeMillis() / 1000L
+            val cached = readFreeVault(context)
+            if (!force && cached != null && cached.sealedTransport.isNotBlank() && (now - cached.fetchedAt) < FREE_CACHE_TTL_SECS) {
+                return@withContext true to null
+            }
+            val devHash = getDeviceHash(context)
+            val wvHash = getWidevineHash()
+            val authHeaders = buildSignedHeaders("free", "free", devHash, wvHash)
+                ?: return@withContext (cached != null) to "Ошибка подписи клиента. Обновите приложение."
+
+            val payload = JSONObject().apply {
+                put("device_hash", devHash)
+                if (wvHash.isNotBlank()) put("widevine_hash", wvHash)
+            }
+            val resp = postJson("$API_BASE/free-transport", payload, authHeaders)
+            if (resp == null) {
+                return@withContext if (cached != null) {
+                    true to null
+                } else {
+                    false to "Нет связи с сервером для получения бесплатного VLESS. Проверьте интернет."
+                }
+            }
+            val (httpCode, json) = resp
+            if (httpCode != 200 || !json.optBoolean("ok", false)) {
+                val msg = json.optString("message", "").ifBlank {
+                    "Бесплатный VLESS временно недоступен (ошибка $httpCode)"
+                }
+                return@withContext if (cached != null && httpCode >= 500) {
+                    true to null
+                } else {
+                    false to msg
+                }
+            }
+            val sealed = json.optString("sealed_transport", "")
+            if (sealed.isBlank()) {
+                return@withContext (cached != null) to "Сервер вернул пустой конфиг бесплатного VLESS."
+            }
+            saveFreeVault(context, sealed)
+            true to null
+        }
+
+    suspend fun setFreeVlessEnabled(context: Context, enabled: Boolean): WhitelistUiState =
+        withContext(Dispatchers.IO) {
+            if (enabled) {
+                val (ok, err) = ensureFreeTransport(context, force = false)
+                if (!ok) {
+                    return@withContext readUiState(context).copy(
+                        errorMessage = err ?: "Не удалось включить бесплатный VLESS",
+                    )
+                }
+            }
+            prefs(context).edit().putBoolean(KEY_FREE_ENABLED, enabled).apply()
+            applyToNative(context)
+            notifyChanged()
+            readUiState(context)
+        }
 
     private fun buildSignedHeaders(
         action: String,
@@ -451,6 +583,9 @@ object WhitelistManager {
 
     suspend fun refreshStatus(context: Context, silent: Boolean): WhitelistUiState =
         withContext(Dispatchers.IO) {
+            if (readSavedFreeEnabled(context)) {
+                ensureFreeTransport(context, force = false)
+            }
             val existing = readVault(context)
             if (existing == null) {
                 applyToNative(context)
@@ -506,7 +641,9 @@ object WhitelistManager {
                 )
                 saveVault(context, expiredRec, enabled = false)
                 applyToNative(context)
-                TgDirectVpnService.stop(context)
+                if (!readSavedFreeEnabled(context)) {
+                    TgDirectVpnService.stop(context)
+                }
                 notifyChanged()
                 return@withContext readUiState(context).copy(
                     errorMessage = if (silent) null else "Срок действия подписки истёк",

@@ -547,6 +547,8 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
         val app = getApplication<Application>()
         val updated = WhitelistManager.setEnabled(app, enabled)
         val msg = when {
+            !updated.enabled && updated.freeVlessActiveNow ->
+                "Белые списки выключены · работает бесплатный VLESS"
             !updated.enabled -> "Обход белых списков выключен"
             updated.tunnelActiveNow -> "Обход белых списков активен (мобильная сеть)"
             else -> "Обход включён: активируется на мобильной сети (на Wi-Fi пауза)"
@@ -560,28 +562,78 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setFreeVlessEnabled(enabled: Boolean) {
+        if (_whitelistState.value.isBusy) return
+        val app = getApplication<Application>()
+        _whitelistState.value = _whitelistState.value.copy(isBusy = true, errorMessage = null, statusMessage = null)
+        viewModelScope.launch {
+            val updated = WhitelistManager.setFreeVlessEnabled(app, enabled)
+            val msg = if (updated.errorMessage != null) {
+                null
+            } else if (!updated.freeVlessEnabled) {
+                "Бесплатный VLESS выключен"
+            } else if (updated.tunnelActiveNow) {
+                "Бесплатный VLESS включён (сейчас приоритет у обхода белых списков)"
+            } else {
+                "Бесплатный VLESS активен (Wi-Fi и мобильная сеть)"
+            }
+            _whitelistState.value = updated.copy(
+                isBusy = false,
+                statusMessage = msg,
+            )
+            if (TgDirectVpnService.isRunning) {
+                TgDirectVpnService.refresh(app)
+            }
+            if (running.value) {
+                restartIfRunning()
+            }
+        }
+    }
+
     fun startDirectTgVpn() {
+        if (_whitelistState.value.isBusy) return
         val app = getApplication<Application>()
         val st = WhitelistManager.readUiState(app)
-        if (!st.hasSubscription || st.isExpired) {
-            _whitelistState.value = st.copy(errorMessage = "Активируйте подписку для прямого обхода")
-            return
+        viewModelScope.launch {
+            _whitelistState.value = _whitelistState.value.copy(isBusy = true, errorMessage = null, statusMessage = null)
+            // If user has an active paid subscription and is on mobile, ensure paid bypass is on;
+            // otherwise automatically enable Free Direct VLESS so Direct TG works for everyone on Wi-Fi & Mobile!
+            if (st.hasSubscription && !st.isExpired && st.onMobileNetwork) {
+                if (!st.enabled) {
+                    WhitelistManager.setEnabled(app, true)
+                }
+            } else if (!st.freeVlessEnabled) {
+                val res = WhitelistManager.setFreeVlessEnabled(app, true)
+                if (res.errorMessage != null) {
+                    _whitelistState.value = res.copy(isBusy = false, directVpnRunning = false)
+                    return@launch
+                }
+            } else {
+                val (ok, err) = WhitelistManager.ensureFreeTransport(app, force = false)
+                if (!ok) {
+                    _whitelistState.value = WhitelistManager.readUiState(app).copy(
+                        isBusy = false,
+                        directVpnRunning = false,
+                        errorMessage = err ?: "Нет связи с сервером для прямого обхода",
+                    )
+                    return@launch
+                }
+                WhitelistManager.applyToNative(app)
+            }
+            TgDirectVpnService.start(app, config.value.port)
+            val fresh = WhitelistManager.readUiState(app)
+            val msg = when {
+                fresh.tunnelActiveNow -> "Прямой обход Telegram включён (белые списки · моб. сеть)"
+                fresh.freeVlessActiveNow -> "Прямой обход Telegram включён (бесплатный VLESS)"
+                else -> "Прямой обход Telegram включён"
+            }
+            _whitelistState.value = fresh.copy(
+                isBusy = false,
+                directVpnRunning = true,
+                statusMessage = msg,
+                errorMessage = null,
+            )
         }
-        if (!st.enabled) {
-            WhitelistManager.setEnabled(app, true)
-        }
-        TgDirectVpnService.start(app, config.value.port)
-        val fresh = WhitelistManager.readUiState(app)
-        val msg = if (fresh.onMobileNetwork) {
-            "Прямой обход Telegram включён (мобильная сеть)"
-        } else {
-            "Прямой обход Telegram включён (XHTTP активируется на моб. сети)"
-        }
-        _whitelistState.value = fresh.copy(
-            directVpnRunning = true,
-            statusMessage = msg,
-            errorMessage = null,
-        )
     }
 
     fun stopDirectTgVpn() {
@@ -620,11 +672,11 @@ class ProxyViewModel(application: Application) : AndroidViewModel(application) {
             _whitelistState.value = _whitelistState.value.copy(isBusy = true, errorMessage = null, statusMessage = null)
         }
         viewModelScope.launch {
-            val wasActive = _whitelistState.value.isActiveAndEnabled
+            val wasActive = _whitelistState.value.anyVlessActiveNow
             val updated = WhitelistManager.refreshStatus(app, silent = silent)
             lastWhitelistRefreshMs = System.currentTimeMillis()
             _whitelistState.value = updated
-            if (wasActive != updated.isActiveAndEnabled) {
+            if (wasActive != updated.anyVlessActiveNow) {
                 if (TgDirectVpnService.isRunning) {
                     TgDirectVpnService.refresh(app)
                 }

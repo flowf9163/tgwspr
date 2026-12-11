@@ -47,6 +47,7 @@ import com.f1ndle.tgwsproxy.WhitelistUiState
 @Composable
 fun WhitelistHomeCard(
     state: WhitelistUiState,
+    onToggleFreeVless: (Boolean) -> Unit,
     onToggleWhitelist: (Boolean) -> Unit,
     onToggleDirectVpn: (Boolean) -> Unit,
     onOpenBot: () -> Unit,
@@ -66,7 +67,7 @@ fun WhitelistHomeCard(
                 .fillMaxWidth()
                 .padding(16.dp),
         ) {
-            // Header row: status dot + title + mobile-only pill
+            // Header row: status dot + title + "Только Telegram" pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -74,7 +75,7 @@ fun WhitelistHomeCard(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val dotColor = when {
-                        state.isActiveAndEnabled -> colors.statusGreen
+                        state.anyVlessActiveNow -> colors.statusGreen
                         state.hasSubscription && state.enabled && !state.onMobileNetwork -> Color(0xFFF59E0B)
                         state.hasSubscription -> colors.accent
                         state.isExpired -> colors.statusRed
@@ -88,7 +89,7 @@ fun WhitelistHomeCard(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "Обход белых списков",
+                        text = "VLESS-обход Telegram",
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.SemiBold,
                             color = colors.textPrimary,
@@ -104,7 +105,7 @@ fun WhitelistHomeCard(
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                 ) {
                     Text(
-                        text = "Telegram · моб. сеть",
+                        text = "Только Telegram",
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = colors.accent,
                             fontWeight = FontWeight.SemiBold,
@@ -116,8 +117,147 @@ fun WhitelistHomeCard(
 
             Spacer(Modifier.height(10.dp))
 
+            // 1. Free Direct VLESS toggle (available to everyone, Wi-Fi & Mobile, no white-lists)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.background)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                    Text(
+                        text = "Бесплатный VLESS (Wi-Fi и моб. сеть)",
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textPrimary,
+                            fontSize = 13.sp,
+                        ),
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    val (freeSubtitle, freeColor) = when {
+                        state.freeVlessActiveNow ->
+                            "Активен сейчас · прямой канал без белых списков" to colors.statusGreen
+                        state.freeVlessEnabled && state.tunnelActiveNow ->
+                            "Включён · на моб. сети приоритет у белых списков" to Color(0xFFF59E0B)
+                        else ->
+                            "Бесплатный обход через XHTTP (без белых списков)" to colors.textSecondary
+                    }
+                    Text(
+                        text = freeSubtitle,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = freeColor,
+                            fontWeight = if (state.freeVlessActiveNow) FontWeight.Medium else FontWeight.Normal,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                        ),
+                    )
+                }
+
+                Switch(
+                    checked = state.freeVlessEnabled,
+                    onCheckedChange = onToggleFreeVless,
+                    enabled = !state.isBusy,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = if (state.freeVlessActiveNow) colors.statusGreen else colors.accent,
+                    ),
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // 2. Direct per-app Telegram bypass toggle (available to EVERYONE: Free VLESS & Paid Whitelist)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.background)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                    Text(
+                        text = "Прямой обход Telegram (без прокси)",
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textPrimary,
+                            fontSize = 13.sp,
+                        ),
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    val directSubtitle = when {
+                        state.directVpnRunning && state.tunnelActiveNow ->
+                            "Работает напрямую · белые списки (моб. сеть)"
+                        state.directVpnRunning && state.freeVlessActiveNow ->
+                            "Работает напрямую · бесплатный VLESS (прокси можно выключить)"
+                        state.directVpnRunning ->
+                            "Запущен · перехватывает только Telegram"
+                        else ->
+                            "Работает напрямую для Telegram без настройки прокси в TG"
+                    }
+                    Text(
+                        text = directSubtitle,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = if (state.directVpnRunning) colors.statusGreen else colors.textSecondary,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                        ),
+                    )
+                }
+
+                Switch(
+                    checked = state.directVpnRunning,
+                    onCheckedChange = onToggleDirectVpn,
+                    enabled = !state.isBusy,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = colors.statusGreen,
+                    ),
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+            HorizontalDivider(color = colors.textMuted.copy(alpha = 0.22f))
+            Spacer(Modifier.height(12.dp))
+
+            // 3. Paid Whitelist Bypass section (strictly mobile cellular only)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Обход белых списков",
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textPrimary,
+                        fontSize = 14.sp,
+                    ),
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.accent.copy(alpha = 0.14f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = "Только моб. сеть",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = colors.accent,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 10.sp,
+                        ),
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
             if (state.hasSubscription && !state.isExpired) {
-                // Subscription info + mobile-only toggle (strictly cellular; never active on Wi-Fi)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -144,9 +284,9 @@ fun WhitelistHomeCard(
                         Spacer(Modifier.height(3.dp))
                         val (liveLabel, liveColor) = when {
                             !state.enabled ->
-                                "Выключен · используется обычный Cloudflare" to colors.textSecondary
+                                "Выключен · используется обычный режим" to colors.textSecondary
                             state.tunnelActiveNow ->
-                                "Активен сейчас · мобильная сеть (XHTTP)" to colors.statusGreen
+                                "Активен сейчас · мобильная сеть (белые списки)" to colors.statusGreen
                             else ->
                                 "На Wi-Fi на паузе · работает только на моб. сети" to Color(0xFFF59E0B)
                         }
@@ -168,57 +308,6 @@ fun WhitelistHomeCard(
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
                             checkedTrackColor = if (state.tunnelActiveNow) colors.statusGreen else colors.accent,
-                        ),
-                    )
-                }
-
-                Spacer(Modifier.height(10.dp))
-
-                // Direct per-app Telegram bypass toggle (works even with proxy turned OFF)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(colors.background)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                        Text(
-                            text = "Прямой обход Telegram (без прокси)",
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.textPrimary,
-                                fontSize = 13.sp,
-                            ),
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = if (state.directVpnRunning) {
-                                if (state.onMobileNetwork) {
-                                    "Работает напрямую для Telegram — прокси можно выключить"
-                                } else {
-                                    "Запущен · на Wi-Fi XHTTP на паузе, включится на моб. сети"
-                                }
-                            } else {
-                                "Перехватывает только Telegram без настройки прокси в TG"
-                            },
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                color = if (state.directVpnRunning) colors.statusGreen else colors.textSecondary,
-                                fontSize = 11.sp,
-                                lineHeight = 15.sp,
-                            ),
-                        )
-                    }
-
-                    Switch(
-                        checked = state.directVpnRunning,
-                        onCheckedChange = onToggleDirectVpn,
-                        enabled = !state.isBusy,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = colors.statusGreen,
                         ),
                     )
                 }
@@ -285,12 +374,11 @@ fun WhitelistHomeCard(
                     }
                 }
             } else {
-                // Not subscribed or expired layout
                 Text(
                     text = if (state.isExpired) {
                         "Срок действия подписки истёк. Продлите доступ в @tgwsbsbot, чтобы снова обходить мобильные белые списки."
                     } else {
-                        "Выделенный защищённый канал для Telegram при мобильных белых списках (работает только на мобильном интернете, на Wi-Fi автоматически ставится на паузу). 1 день бесплатно, далее от 49 ₽/мес."
+                        "Выделенный канал для обхода мобильных белых списков в РФ (только мобильный интернет). 1 день бесплатно, далее от 49 ₽/мес."
                     },
                     style = MaterialTheme.typography.bodySmall.copy(
                         color = if (state.isExpired) colors.statusRed else colors.textSecondary,
@@ -299,7 +387,7 @@ fun WhitelistHomeCard(
                     ),
                 )
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),

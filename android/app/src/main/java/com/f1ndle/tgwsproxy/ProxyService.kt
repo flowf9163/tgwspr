@@ -412,15 +412,16 @@ class ProxyService : Service() {
 
         if (pausedByVpn) return
 
-        // Auto Wi-Fi / Mobile switch for Whitelist Bypass Mode (always evaluated)
-        val wasWlActive = NativeProxy.nativeIsWhitelistActive()
-        val nowWlActive = WhitelistManager.applyToNative(this)
+        // Auto Wi-Fi / Mobile switch for Paid Whitelist / Free VLESS Direct
+        val prevChannel = WhitelistManager.currentActiveChannel()
+        WhitelistManager.applyToNative(this)
+        val nowChannel = WhitelistManager.currentActiveChannel()
         WhitelistManager.notifyChanged()
-        if (wasWlActive != nowWlActive) {
-            val wlMsg = if (nowWlActive) {
-                "[network] Мобильная сеть — включён обход белых списков (XHTTP)"
-            } else {
-                "[network] Wi-Fi — обход белых списков на паузе (обычный Cloudflare)"
+        if (prevChannel != nowChannel) {
+            val wlMsg = when (nowChannel) {
+                WhitelistManager.CHANNEL_PAID -> "[network] Мобильная сеть — включён обход белых списков (XHTTP)"
+                WhitelistManager.CHANNEL_FREE -> "[network] Переключено на бесплатный VLESS (Direct)"
+                else -> "[network] Wi-Fi — обход белых списков на паузе (обычный Cloudflare)"
             }
             ProxyBridge.onLog(wlMsg)
             TrafficHistoryManager.recordEvent(this, "net", wlMsg.removePrefix("[network] "))

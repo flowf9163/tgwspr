@@ -662,7 +662,7 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                                             fontSize = 11.sp,
                                         ),
                                     )
-                                    val addrText = if (config.lanSharing && lanIp != null && !whitelistState.isActiveAndEnabled) {
+                                    val addrText = if (config.lanSharing && lanIp != null && !whitelistState.anyVlessActiveNow) {
                                         "${lanIp}:${config.port}"
                                     } else {
                                         "127.0.0.1:${config.port}"
@@ -676,7 +676,7 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                                     )
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
-                                    if (whitelistState.isActiveAndEnabled) {
+                                    if (whitelistState.tunnelActiveNow) {
                                         Text(
                                             text = "Белые списки · XHTTP",
                                             style = MaterialTheme.typography.labelSmall.copy(
@@ -687,6 +687,21 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
                                         )
                                         Text(
                                             text = "Защищённый канал TG",
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                color = colors.textPrimary,
+                                            ),
+                                        )
+                                    } else if (whitelistState.freeVlessActiveNow) {
+                                        Text(
+                                            text = "Бесплатный VLESS · Direct",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                color = colors.statusGreen,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 10.sp,
+                                            ),
+                                        )
+                                        Text(
+                                            text = "Прямой канал TG",
                                             style = MaterialTheme.typography.bodySmall.copy(
                                                 color = colors.textPrimary,
                                             ),
@@ -805,9 +820,10 @@ fun ProxyScreen(viewModel: ProxyViewModel, updateViewModel: UpdateViewModel) {
 
                     Spacer(Modifier.height(16.dp))
 
-                    // Whitelist Bypass Subscription Card (Telegram-only mobile bypass + AquaVPN upsell)
+                    // VLESS Bypass Card (Free Direct VLESS + Direct TG + Paid Whitelist + AquaVPN upsell)
                     WhitelistHomeCard(
                         state = whitelistState,
+                        onToggleFreeVless = viewModel::setFreeVlessEnabled,
                         onToggleWhitelist = viewModel::setWhitelistEnabled,
                         onToggleDirectVpn = { enable ->
                             if (!enable) {

@@ -40,7 +40,7 @@ class TgDirectVpnService : VpnService() {
     private var vpnInterface: ParcelFileDescriptor? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var debounceJob: Job? = null
-    private var lastTunnelActive: Boolean? = null
+    private var lastChannel: String? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -109,9 +109,10 @@ class TgDirectVpnService : VpnService() {
             return
         }
 
-        // Apply whitelist transport config into Rust RAM based on current Wi-Fi/Mobile mode
-        val tunnelNow = WhitelistManager.applyToNative(this)
-        lastTunnelActive = tunnelNow
+        // Apply active VLESS channel (paid whitelist on mobile, or free Direct VLESS) into Rust RAM
+        WhitelistManager.applyToNative(this)
+        val channelNow = WhitelistManager.currentActiveChannel()
+        lastChannel = channelNow
 
         // Mark active BEFORE establish() so ProxyService's NetworkCallback never mistakes
         // our own per-app Telegram VPN for an external system VPN and pauses itself.
@@ -131,7 +132,7 @@ class TgDirectVpnService : VpnService() {
             return
         }
 
-        goForeground(buildStatusText(tunnelNow))
+        goForeground(buildStatusText(channelNow))
         val fd = pfd.detachFd()
         // Rust now owns `fd` (closes it on stop); clear our reference.
         vpnInterface = null
@@ -148,8 +149,11 @@ class TgDirectVpnService : VpnService() {
         isEstablishing = false
         WhitelistManager.notifyChanged()
         ProxyBridge.onLog(
-            "[direct-tg] Прямой обход Telegram запущен ($addedCount прил., " +
-                if (tunnelNow) "мобильная сеть · XHTTP)" else "Wi-Fi · XHTTP на паузе)",
+            "[direct-tg] Прямой обход Telegram запущен ($addedCount прил., " + when (channelNow) {
+                WhitelistManager.CHANNEL_PAID -> "белые списки · моб. сеть)"
+                WhitelistManager.CHANNEL_FREE -> "бесплатный VLESS Direct)"
+                else -> "Wi-Fi · без XHTTP)"
+            },
         )
         TrafficHistoryManager.recordEvent(this, "start", "Прямой обход Telegram включён")
         registerNetworkMonitor()
@@ -164,7 +168,7 @@ class TgDirectVpnService : VpnService() {
         }
         vpnInterface = null
         _running.value = false
-        lastTunnelActive = null
+        lastChannel = null
         WhitelistManager.notifyChanged()
         ProxyBridge.onLog("[direct-tg] Прямой обход Telegram остановлен")
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -218,27 +222,28 @@ class TgDirectVpnService : VpnService() {
 
     private fun reevaluateNetworkAndRoute() {
         if (!_running.value) return
-        val nowActive = WhitelistManager.applyToNative(this)
-        val prev = lastTunnelActive
-        lastTunnelActive = nowActive
+        WhitelistManager.applyToNative(this)
+        val nowChannel = WhitelistManager.currentActiveChannel()
+        val prev = lastChannel
+        lastChannel = nowChannel
         WhitelistManager.notifyChanged()
-        if (prev != null && prev != nowActive) {
+        if (prev != null && prev != nowChannel) {
             NativeProxy.nativeResetTunConnections()
-            val msg = if (nowActive) {
-                "[direct-tg] Мобильная сеть — включён обход белых списков (XHTTP)"
-            } else {
-                "[direct-tg] Wi-Fi — обход белых списков на паузе (экономия CDN)"
+            val msg = when (nowChannel) {
+                WhitelistManager.CHANNEL_PAID -> "[direct-tg] Мобильная сеть — включён обход белых списков (XHTTP)"
+                WhitelistManager.CHANNEL_FREE -> "[direct-tg] Переключено на бесплатный VLESS (Direct)"
+                else -> "[direct-tg] Wi-Fi — обход белых списков на паузе"
             }
             ProxyBridge.onLog(msg)
-            goForeground(buildStatusText(nowActive))
+            goForeground(buildStatusText(nowChannel))
         }
     }
 
-    private fun buildStatusText(tunnelActive: Boolean): String =
-        if (tunnelActive) {
-            "Прямой обход Telegram (мобильная сеть · XHTTP)"
-        } else {
-            "Прямой обход Telegram (Wi-Fi · XHTTP на паузе)"
+    private fun buildStatusText(channel: String): String =
+        when (channel) {
+            WhitelistManager.CHANNEL_PAID -> "Прямой обход Telegram (белые списки · моб. сеть)"
+            WhitelistManager.CHANNEL_FREE -> "Прямой обход Telegram (бесплатный VLESS)"
+            else -> "Прямой обход Telegram (Wi-Fi · XHTTP на паузе)"
         }
 
     private fun ensureChannel() {
