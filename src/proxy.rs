@@ -201,7 +201,7 @@ fn cf_base_domain(domain: &str) -> &str {
 fn filter_healthy_cf_domains(domains: &[String]) -> Vec<String> {
     let healthy: Vec<String> = domains
         .iter()
-        .filter(|d| !CF_PROXY_FAIL.is_active(d.as_str()))
+        .filter(|d| !CF_PROXY_FAIL.active(d.as_str()))
         .cloned()
         .collect();
     if healthy.is_empty() {
@@ -1197,7 +1197,7 @@ impl Route<'_> {
                 self.dc,
                 self.is_media,
                 Some(no_tls),
-                |d| CF_PROXY_FAIL.is_active(cf_base_domain(d)),
+                |d| CF_PROXY_FAIL.active(cf_base_domain(d)),
             )
             .await
         {
@@ -2726,7 +2726,7 @@ async fn handle_socks5_stream(
                 dc,
                 is_media,
                 Some(no_tls),
-                |d| CF_PROXY_FAIL.is_active(cf_base_domain(d)),
+                |d| CF_PROXY_FAIL.active(cf_base_domain(d)),
             )
             .await
         {

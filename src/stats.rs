@@ -159,6 +159,11 @@ impl ProxyStats {
     }
 
     /// Read and reset consecutive WS failure count if at or above `threshold`.
+    /// Record an automatic transport recovery (e.g. TLS/443 → WS/80 auto-heal).
+    pub fn record_watchdog_recovery(&self) {
+        self.watchdog_recoveries.fetch_add(1, Ordering::Relaxed);
+    }
+
     pub fn take_watchdog_trigger(&self, threshold: u64) -> Option<u64> {
         let cur = self.consecutive_ws_failures.load(Ordering::Relaxed);
         if cur >= threshold {
