@@ -19,7 +19,7 @@ data class ProxyConfigData(
     val connectionMode: String = "hybrid",
     val cfNoTls: Boolean = true,
     val cfPriority: Boolean = true,
-    val cfBalance: Boolean = false,
+    val cfBalance: Boolean = true,
     val tcpFallback: Boolean = true,
     val defaultDomains: Boolean = true,
     val customDomain: String = "",
@@ -271,7 +271,7 @@ data class ProxyConfigData(
             cfNoTls && cfPriority && cfBalance && defaultDomains && tcpFallback &&
                 connectionMode == "hybrid" && poolSize == 2 && faketlsDomain == "google.com" -> ProxyPreset.MOBILE
 
-            !cfNoTls && !cfPriority && !cfBalance && defaultDomains && tcpFallback &&
+            cfNoTls && !cfPriority && cfBalance && defaultDomains && tcpFallback &&
                 connectionMode == "hybrid" && poolSize == 2 && faketlsDomain == "google.com" -> ProxyPreset.WIFI
 
             cfNoTls && cfPriority && cfBalance && defaultDomains && !tcpFallback &&
@@ -354,7 +354,7 @@ class ProxySettingsRepository(context: Context) {
             connectionMode = prefs.getString(KEY_CONNECTION_MODE, "hybrid") ?: "hybrid",
             cfNoTls = prefs.getBoolean(KEY_CF_NO_TLS, true),
             cfPriority = prefs.getBoolean(KEY_CF_PRIORITY, true),
-            cfBalance = prefs.getBoolean(KEY_CF_BALANCE, false),
+            cfBalance = prefs.getBoolean(KEY_CF_BALANCE, true),
             tcpFallback = prefs.getBoolean(KEY_TCP_FALLBACK, true),
             defaultDomains = prefs.getBoolean(KEY_DEFAULT_DOMAINS, true),
             customDomain = prefs.getString(KEY_CUSTOM_DOMAIN, "") ?: "",
@@ -414,9 +414,9 @@ class ProxySettingsRepository(context: Context) {
 
             ProxyPreset.WIFI -> _config.value.copy(
                 connectionMode = "hybrid",
-                cfNoTls = false,
+                cfNoTls = true,
                 cfPriority = false,
-                cfBalance = false,
+                cfBalance = true,
                 defaultDomains = true,
                 tcpFallback = true,
                 poolSize = 2,

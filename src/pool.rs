@@ -256,19 +256,40 @@ impl WsPool {
         dc: u32,
         is_media: bool,
     ) -> Option<(TgWsStream, String)> {
+        self.cf_get_filtered(tier, dc, is_media, None, |_| false).await
+    }
+
+    /// Variant of [`Self::cf_get`] that discards pooled sockets whose `cf_no_tls`
+    /// transport mode no longer matches `required_no_tls` or whose domain is
+    /// currently in failure cooldown.
+    pub async fn cf_get_filtered<F>(
+        self: &Arc<Self>,
+        tier: CfTier,
+        dc: u32,
+        is_media: bool,
+        required_no_tls: Option<bool>,
+        is_bad_domain: F,
+    ) -> Option<(TgWsStream, String)>
+    where
+        F: Fn(&str) -> bool,
+    {
         let now = Instant::now();
         let mut lock = self.cf_idle.lock().await;
         let bucket = lock.get_mut(&(tier, dc, is_media))?;
 
         while let Some(mut entry) = bucket.pop() {
-            if now.saturating_duration_since(entry.created) > self.max_age
+            let mode_mismatch = required_no_tls.is_some_and(|want| entry.cf_no_tls != want);
+            if mode_mismatch
+                || is_bad_domain(&entry.domain)
+                || now.saturating_duration_since(entry.created) > self.max_age
                 || entry.ws.next().now_or_never().is_some()
             {
                 debug!(
-                    "{} pool: discarding stale DC{}{} connection",
+                    "{} pool: discarding stale/invalid DC{}{} connection ({})",
                     tier.label(),
                     dc,
-                    media_tag(is_media)
+                    media_tag(is_media),
+                    entry.domain
                 );
                 continue;
             }

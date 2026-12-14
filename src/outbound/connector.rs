@@ -189,9 +189,18 @@ async fn connect_tcp_with_doh(
             .await
         {
             Ok(ips) => {
+                // Always include both address families (up to 2 of preferred + up to 2 fallback)
+                // so unreachable IPv6 (ENETUNREACH) never prevents trying IPv4.
+                let (v6, v4): (Vec<IpAddr>, Vec<IpAddr>) =
+                    ips.into_iter().partition(|ip| ip.is_ipv6());
+                let candidates: Vec<IpAddr> = if prefer_ipv6 {
+                    v6.into_iter().take(2).chain(v4.into_iter().take(2)).collect()
+                } else {
+                    v4.into_iter().take(2).chain(v6.into_iter().take(2)).collect()
+                };
                 let mut last_err = None;
                 let per_attempt = Duration::from_secs(2).min(timeout);
-                for ip in ips.into_iter().take(3) {
+                for ip in candidates {
                     match tokio::time::timeout(per_attempt, TcpStream::connect((ip, port))).await {
                         Ok(Ok(stream)) => return Ok(stream),
                         Ok(Err(e)) => last_err = Some(format!("TCP connect ({ip}): {e}")),
@@ -209,11 +218,13 @@ async fn connect_tcp_with_doh(
     }
     if prefer_ipv6 && host.parse::<IpAddr>().is_err() {
         if let Ok(addrs) = lookup_host((host, port)).await {
-            let mut list: Vec<std::net::SocketAddr> = addrs.collect();
-            list.sort_by_key(|a| if a.is_ipv6() { 0u8 } else { 1u8 });
+            let (v6, v4): (Vec<std::net::SocketAddr>, Vec<std::net::SocketAddr>) =
+                addrs.partition(|a| a.is_ipv6());
+            let candidates: Vec<std::net::SocketAddr> =
+                v6.into_iter().take(2).chain(v4.into_iter().take(2)).collect();
             let per_attempt = Duration::from_secs(2).min(timeout);
             let mut last_err = None;
-            for addr in list.into_iter().take(3) {
+            for addr in candidates {
                 match tokio::time::timeout(per_attempt, TcpStream::connect(addr)).await {
                     Ok(Ok(stream)) => return Ok(stream),
                     Ok(Err(e)) => last_err = Some(format!("TCP connect ({addr}): {e}")),

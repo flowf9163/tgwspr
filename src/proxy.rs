@@ -29,7 +29,7 @@ use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use cipher::StreamCipher;
@@ -173,6 +173,93 @@ static IP_FAIL: CooldownMap<String> = CooldownMap::new();
 static UPSTREAM_FAIL: CooldownMap<String> = CooldownMap::new();
 /// Per-Worker cooldown for the Cloudflare Worker path.
 static CF_WORKER_FAIL: CooldownMap<String> = CooldownMap::new();
+/// Per-domain cooldown for Cloudflare proxy domains whose WS sessions
+/// repeatedly drop or stall right after handshake (e.g. ISP DPI throttling).
+static CF_PROXY_FAIL: CooldownMap<String> = CooldownMap::new();
+/// Consecutive broken/stalled CF proxy WS sessions across domains.
+static CF_BAD_STREAK: AtomicUsize = AtomicUsize::new(0);
+/// Automatic fallback to CF WS/80 (no external TLS) when Cloudflare TLS/443
+/// sessions repeatedly stall or reset after handshake.
+static AUTO_CF_NO_TLS: AtomicBool = AtomicBool::new(false);
+
+fn effective_cf_no_tls(config_no_tls: bool) -> bool {
+    config_no_tls || AUTO_CF_NO_TLS.load(Ordering::Relaxed)
+}
+
+fn cf_base_domain(domain: &str) -> &str {
+    // Pool entries may hold `kws2.f1ndle.biz` or `kws2-1.f1ndle.biz` while
+    // `config.cf_domains` holds `f1ndle.biz`.
+    if domain.starts_with("kws")
+        && let Some((_, rest)) = domain.split_once('.')
+        && rest.contains('.')
+    {
+        return rest;
+    }
+    domain
+}
+
+fn filter_healthy_cf_domains(domains: &[String]) -> Vec<String> {
+    let healthy: Vec<String> = domains
+        .iter()
+        .filter(|d| !CF_PROXY_FAIL.is_active(d.as_str()))
+        .cloned()
+        .collect();
+    if healthy.is_empty() {
+        domains.to_vec()
+    } else {
+        healthy
+    }
+}
+
+fn record_cf_ws_session_health(
+    label: SocketAddr,
+    domain: &str,
+    used_no_tls: bool,
+    closed_by: ClosedBy,
+    bytes_up: u64,
+    bytes_down: u64,
+    elapsed: Duration,
+) {
+    if bytes_down >= 1024 {
+        CF_BAD_STREAK.store(0, Ordering::Relaxed);
+        return;
+    }
+    let quick_upstream_drop = matches!(closed_by, ClosedBy::Upstream)
+        && bytes_down <= 64
+        && elapsed < Duration::from_secs(2);
+    let dead_stall =
+        bytes_up >= 512 && bytes_down == 0 && elapsed >= Duration::from_secs(3);
+    let severe_throttle =
+        bytes_up >= 2048 && bytes_down < 512 && elapsed >= Duration::from_secs(10);
+
+    if !(quick_upstream_drop || dead_stall || severe_throttle) {
+        return;
+    }
+
+    let streak = CF_BAD_STREAK.fetch_add(1, Ordering::Relaxed) + 1;
+    let base = cf_base_domain(domain);
+    if streak >= 2 {
+        CF_PROXY_FAIL.set(base.to_string(), Duration::from_secs(60));
+        warn!(
+            "[{}] CF proxy domain {} unstable (↑{} ↓{} {:.1}s, streak={}) — cooldown 60s",
+            label,
+            base,
+            human_bytes(bytes_up),
+            human_bytes(bytes_down),
+            elapsed.as_secs_f32(),
+            streak
+        );
+    }
+    if !used_no_tls && streak >= 3 && !AUTO_CF_NO_TLS.swap(true, Ordering::Relaxed) {
+        warn!(
+            "[{}] Auto-healing: Cloudflare TLS/443 stalled or reset by ISP (streak={}) — switching CF transport to WS/80 (no external TLS)",
+            label, streak
+        );
+        STATS.record_watchdog_recovery();
+        CF_BAD_STREAK.store(0, Ordering::Relaxed);
+        CF_PROXY_FAIL.clear_all();
+    }
+}
 /// Per-DC cooldown for a *failed* domain-fronting attempt — distinct from
 /// `Runtime`'s sticky "fronting is currently working" state.  Without this, a
 /// network that blocks Telegram's DC IPs outright (not just by SNI) would
@@ -190,6 +277,9 @@ pub fn reset_all_cooldowns() {
     IP_FAIL.clear_all();
     UPSTREAM_FAIL.clear_all();
     CF_WORKER_FAIL.clear_all();
+    CF_PROXY_FAIL.clear_all();
+    CF_BAD_STREAK.store(0, Ordering::Relaxed);
+    AUTO_CF_NO_TLS.store(false, Ordering::Relaxed);
     FRONTING_FAIL.clear_all();
     crate::vless_xhttp::clear_pool();
     crate::tun_bridge::reset_connections();
@@ -590,7 +680,12 @@ enum Upstream {
     /// A WebSocket to Telegram — direct, via the Cloudflare proxy, or through
     /// a Cloudflare Worker tunnel.  See [`WsFraming`] for why the two are not
     /// interchangeable once bridged.
-    Ws { ws: TgWsStream, framing: WsFraming },
+    Ws {
+        ws: TgWsStream,
+        framing: WsFraming,
+        /// `(domain, used_cf_no_tls)` when routed via a Cloudflare proxy domain.
+        cf_health: Option<(String, bool)>,
+    },
     /// An upstream MTProto proxy, plain or FakeTLS-wrapped.
     Mtproto(UpstreamConnection),
     /// Protected VLESS + XHTTP tunnel for Russian mobile white-list bypass.
@@ -634,7 +729,11 @@ fn bridge_selected(
     } = params;
 
     match upstream {
-        Upstream::Ws { ws, framing } => Box::pin(bridge_ws(
+        Upstream::Ws {
+            ws,
+            framing,
+            cf_health,
+        } => Box::pin(bridge_ws(
             reader,
             writer,
             WsBridgeParams {
@@ -646,6 +745,7 @@ fn bridge_selected(
                 proto,
                 dc,
                 is_media,
+                cf_health,
             },
         )),
         Upstream::Mtproto(conn) => {
@@ -840,6 +940,7 @@ async fn select_upstream(route: &Route<'_>, target_ip: Option<&str>) -> Option<U
         return Some(Upstream::Ws {
             ws,
             framing: WsFraming::Packets,
+            cf_health: None,
         });
     }
 
@@ -847,6 +948,7 @@ async fn select_upstream(route: &Route<'_>, target_ip: Option<&str>) -> Option<U
         return Some(Upstream::Ws {
             ws,
             framing: WsFraming::Packets,
+            cf_health: None,
         });
     }
 
@@ -895,13 +997,17 @@ impl Route<'_> {
             return Some(Upstream::Ws {
                 ws,
                 framing: WsFraming::Tunnel,
+                cf_health: None,
             });
         }
 
-        self.cf_proxy(reason).await.map(|ws| Upstream::Ws {
-            ws,
-            framing: WsFraming::Packets,
-        })
+        self.cf_proxy(reason)
+            .await
+            .map(|(ws, domain, used_no_tls)| Upstream::Ws {
+                ws,
+                framing: WsFraming::Packets,
+                cf_health: Some((domain, used_no_tls)),
+            })
     }
 
     /// Describe the connection the pool should re-open, off the one that just
@@ -945,7 +1051,7 @@ impl Route<'_> {
             domain,
             skip_tls_verify: self.config.skip_tls_verify,
             connect_timeout: self.timeouts.cf_connect,
-            cf_no_tls: self.config.cf_no_tls,
+            cf_no_tls: effective_cf_no_tls(self.config.cf_no_tls),
         }
     }
 
@@ -1065,18 +1171,20 @@ impl Route<'_> {
     /// `--cf-balance`/`--default-domains`) blocked *all* of them for the whole
     /// cooldown window, forcing every connection in that window down into the
     /// fronting/TCP fallback instead.
-    async fn cf_proxy(&self, reason: &str) -> Option<TgWsStream> {
+    async fn cf_proxy(&self, reason: &str) -> Option<(TgWsStream, String, bool)> {
         if self.config.cf_domains.is_empty() {
             return None;
         }
 
+        let no_tls = effective_cf_no_tls(self.config.cf_no_tls);
+        let cf_domains = filter_healthy_cf_domains(&self.config.cf_domains);
         let first_domain = balance_offset(
-            &self.config.cf_domains,
+            &cf_domains,
             self.config.cf_balance,
             &CF_BALANCE_COUNTER,
         );
 
-        let cf_route_label = if self.config.cf_no_tls {
+        let cf_route_label = if no_tls {
             "CF WS/80"
         } else {
             "CF TLS"
@@ -1084,7 +1192,13 @@ impl Route<'_> {
 
         if let Some((ws, domain)) = self
             .pool
-            .cf_get(CfTier::Proxy, self.dc, self.is_media)
+            .cf_get_filtered(
+                CfTier::Proxy,
+                self.dc,
+                self.is_media,
+                Some(no_tls),
+                |d| CF_PROXY_FAIL.is_active(cf_base_domain(d)),
+            )
             .await
         {
             STATS.record_route(cf_route_label, &domain);
@@ -1093,58 +1207,58 @@ impl Route<'_> {
                 self.label, self.dc, self.media, reason, domain
             );
 
-            return Some(ws);
+            return Some((ws, domain, no_tls));
         }
 
         debug!(
             "[{}] DC{}{} {} → trying CF proxy via {:?}",
-            self.label, self.dc, self.media, reason, self.config.cf_domains
+            self.label, self.dc, self.media, reason, cf_domains
         );
 
         let (ws, domain, _all_redirects) =
-            if self.config.cf_race && self.config.cf_domains.len() > 1 {
+            if self.config.cf_race && cf_domains.len() > 1 {
                 connect_cf_ws_race_with_outbound_ip(
                     self.dc,
-                    &self.config.cf_domains,
+                    &cf_domains,
                     self.is_media,
                     self.config.skip_tls_verify,
                     self.timeouts.cf_connect,
                     self.runtime.outbound(),
                     first_domain,
-                    self.config.cf_no_tls,
+                    no_tls,
                     self.runtime.cf_ip(),
                 )
                 .await
             } else {
                 connect_cf_ws_for_dc_with_outbound_ordered_ip(
                     self.dc,
-                    &self.config.cf_domains,
+                    &cf_domains,
                     self.is_media,
                     self.config.skip_tls_verify,
                     self.timeouts.cf_connect,
                     self.runtime.outbound(),
                     first_domain,
-                    self.config.cf_no_tls,
+                    no_tls,
                     self.runtime.cf_ip(),
                 )
                 .await
             };
 
-        if ws.is_some() {
-            STATS.record_route(cf_route_label, domain.as_deref().unwrap_or("cloudflare"));
+        if let Some(ws) = ws {
+            let chosen = domain.unwrap_or_else(|| "cloudflare".to_string());
+            STATS.record_route(cf_route_label, &chosen);
             info!(
-                "[{}] DC{}{} {} → CF proxy connected",
-                self.label, self.dc, self.media, reason
+                "[{}] DC{}{} {} → CF proxy connected ({}, {})",
+                self.label, self.dc, self.media, reason, chosen, cf_route_label
             );
-            if let Some(domain) = domain {
-                self.pool.cf_prefetch(self.cf_target(
-                    CfTier::Proxy,
-                    "",
-                    &domain,
-                    &self.config.cf_domains,
-                    &CF_BALANCE_COUNTER,
-                ));
-            }
+            self.pool.cf_prefetch(self.cf_target(
+                CfTier::Proxy,
+                "",
+                &chosen,
+                &cf_domains,
+                &CF_BALANCE_COUNTER,
+            ));
+            Some((ws, chosen, no_tls))
         } else {
             STATS.record_ws_failure();
             if self.runtime.cf_ips().len() > 1
@@ -1159,9 +1273,8 @@ impl Route<'_> {
                 "[{}] DC{}{} CF proxy failed (all configured domains)",
                 self.label, self.dc, self.media
             );
+            None
         }
-
-        ws
     }
 
     /// Try each configured upstream MTProto proxy in order.
@@ -1467,6 +1580,7 @@ struct WsBridgeParams {
     proto: ProtoTag,
     dc: u32,
     is_media: bool,
+    cf_health: Option<(String, bool)>,
 }
 
 async fn bridge_ws(reader: ClientReader, writer: ClientWriter, params: WsBridgeParams) {
@@ -1479,6 +1593,7 @@ async fn bridge_ws(reader: ClientReader, writer: ClientWriter, params: WsBridgeP
         proto,
         dc,
         is_media,
+        cf_health,
     } = params;
 
     let ConnectionCiphers {
@@ -1600,6 +1715,17 @@ async fn bridge_ws(reader: ClientReader, writer: ClientWriter, params: WsBridgeP
     log_session_closed(
         label, dc, is_media, "WS", closed_by, bytes_up, bytes_down, start,
     );
+    if let Some((domain, used_no_tls)) = cf_health {
+        record_cf_ws_session_health(
+            label,
+            &domain,
+            used_no_tls,
+            closed_by,
+            bytes_up,
+            bytes_down,
+            start.elapsed(),
+        );
+    }
 }
 
 // ─── Upstream MTProto proxy connection ───────────────────────────────────────
@@ -2587,41 +2713,51 @@ async fn handle_socks5_stream(
     }
 
     if ws_stream.is_none() && !config.cf_domains.is_empty() {
-        let cf_domains = &config.cf_domains;
-        let route_label = if config.cf_no_tls {
+        let no_tls = effective_cf_no_tls(config.cf_no_tls);
+        let cf_domains = filter_healthy_cf_domains(&config.cf_domains);
+        let route_label = if no_tls {
             "CF WS/80 (SOCKS5)"
         } else {
             "CF TLS (SOCKS5)"
         };
-        if let Some((ws, domain)) = pool.cf_get(CfTier::Proxy, dc, is_media).await {
+        if let Some((ws, domain)) = pool
+            .cf_get_filtered(
+                CfTier::Proxy,
+                dc,
+                is_media,
+                Some(no_tls),
+                |d| CF_PROXY_FAIL.is_active(cf_base_domain(d)),
+            )
+            .await
+        {
             STATS.record_route(route_label, &domain);
             debug!("[{}] SOCKS5 DC{}{} → CF proxy pool hit ({})", label, dc, media_tag(is_media), domain);
             ws_stream = Some(ws);
         } else {
-            let first_domain = balance_offset(cf_domains, config.cf_balance, &CF_BALANCE_COUNTER);
+            let first_domain = balance_offset(&cf_domains, config.cf_balance, &CF_BALANCE_COUNTER);
             let (ws, domain, _) = if config.cf_race && cf_domains.len() > 1 {
                 connect_cf_ws_race_with_outbound_ip(
                     dc,
-                    cf_domains,
+                    &cf_domains,
                     is_media,
                     config.skip_tls_verify,
                     timeouts.cf_connect,
                     runtime.outbound(),
                     first_domain,
-                    config.cf_no_tls,
+                    no_tls,
                     runtime.cf_ip(),
                 )
                 .await
             } else {
                 connect_cf_ws_for_dc_with_outbound_ordered_ip(
                     dc,
-                    cf_domains,
+                    &cf_domains,
                     is_media,
                     config.skip_tls_verify,
                     timeouts.cf_connect,
                     runtime.outbound(),
                     first_domain,
-                    config.cf_no_tls,
+                    no_tls,
                     runtime.cf_ip(),
                 )
                 .await
